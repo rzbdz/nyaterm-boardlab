@@ -1,0 +1,72 @@
+# Ad-hoc: build the Windows x64 packages of a branch on a Windows runner
+# (no release, no tag, no publish). Run it from the Actions tab or with
+# `gh workflow run windows-portable.yml --ref <branch>`; download the portable
+# zip and the installer from the run's artifacts.
+name: Windows portable (branch build)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit to build
+        required: true
+        default: feat/serial-bridge
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: x86_64-pc-windows-msvc
+          cache-key: windows-portable-branch
+          cache-on-failure: 'true'
+          save-cache: always
+      - name: Install NSIS
+        shell: pwsh
+        run: ./scripts/ci/install-nsis.ps1
+      - name: Prepare bundled ConPTY
+        run: python scripts/release/prepare_conpty.py
+      - name: Package the portable application
+        shell: pwsh
+        env:
+          NYATERM_ARTIFACT_VERSION: 2.1.0
+          NYATERM_VERSION: 2.1.0
+          TARGET: x86_64-pc-windows-msvc
+        run: |
+          $linker = (Get-Command link.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+          if ($linker -notmatch '\\VC\\Tools\\MSVC\\[^\\]+\\bin\\HostX64\\x64\\link\.exe$') {
+            throw "Expected Visual Studio MSVC linker, got: $linker"
+          }
+          python scripts/release/package_native.py "$env:TARGET"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the package
+        shell: bash
+        env:
+          VERSION: 2.1.0
+          ARTIFACT_VERSION: 2.1.0
+          TARGET: x86_64-pc-windows-msvc
+        run: >-
+          python scripts/release/verify_native_package.py
+          --target "${TARGET}" --version "${VERSION}"
+          --artifact-version "${ARTIFACT_VERSION}" --dist dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NyaTerm-windows_x64-branch
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
