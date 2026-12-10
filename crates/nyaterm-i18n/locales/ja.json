@@ -5948,5 +5948,25 @@
     "pendingQuestions": "回答待ち %{count}",
     "pendingExternal": "外部ツールの承認 %{count}",
     "pendingUnbound": "AI アシスタント"
+  },
+  "serialPanel": {
+    "title": "シリアルポート",
+    "enable": "シリアルポートを共有",
+    "enableHint": "boardlab（および他のマシン）にこのマシンのシリアルポートを読み書きさせる",
+    "bridgeOn": "%{addr} で共有中",
+    "bridgeOff": "共有していません",
+    "listen": "待ち受けアドレス",
+    "token": "トークン",
+    "tokenPlaceholder": "空：トークンなし",
+    "openAll": "すべて開く",
+    "openPort": "開く",
+    "openedCount": "シリアルポートを %{count} 個開きました",
+    "inUse": "使用中",
+    "open": "開いています",
+    "closed": "閉じています",
+    "noPorts": "シリアルポートが見つかりません",
+    "presenceTyping": "%{who} がこのポートに入力中です。入力が混ざります",
+    "presenceWatching": "%{who} がこのポートを閲覧中です",
+    "profile": "既定"
   }
 }

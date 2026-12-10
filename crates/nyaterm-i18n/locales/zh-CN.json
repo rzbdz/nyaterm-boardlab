@@ -5948,5 +5948,25 @@
     "pendingQuestions": "待回答 %{count}",
     "pendingExternal": "外部工具审批 %{count}",
     "pendingUnbound": "AI 助手"
+  },
+  "serialPanel": {
+    "title": "串口",
+    "enable": "共享串口给 boardlab",
+    "enableHint": "让 boardlab（和其他机器）读写这台机器上的串口",
+    "bridgeOn": "已共享：%{addr}",
+    "bridgeOff": "未共享",
+    "listen": "监听地址",
+    "token": "令牌",
+    "tokenPlaceholder": "留空表示不要令牌",
+    "openAll": "全部打开",
+    "openPort": "打开",
+    "openedCount": "打开了 %{count} 个串口",
+    "inUse": "使用中",
+    "open": "已打开",
+    "closed": "未打开",
+    "noPorts": "没有找到串口",
+    "presenceTyping": "%{who} 正在这个串口上输入，你的输入会和对方交错",
+    "presenceWatching": "%{who} 正在看这个串口",
+    "profile": "默认"
   }
 }

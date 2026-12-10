@@ -688,6 +688,16 @@ impl NyaTermApp {
             // The configuration form derives its field errors from the current
             // input values on every render, so typing must repaint the window.
             cx.notify();
+        } else if let Some(rest) = id.strip_prefix("serial.alias.") {
+            self.apply_serial_alias_input(rest, &text, cx);
+        } else if id.as_ref() == "serial.bridge.listen" {
+            self.apply_serial_bridge_listen_input(&text, cx);
+        } else if id.as_ref() == "serial.bridge.token" {
+            self.apply_serial_bridge_token_input(&text, cx);
+        } else if id.as_ref() == "serial.profile.baud" {
+            self.apply_serial_profile_baud_input(&text, cx);
+        } else if id.as_ref() == "serial.profile.encoding" {
+            self.apply_serial_profile_encoding_input(&text, cx);
         }
         if remote_panel_input {
             self.defer_remote_panel_snapshot_flush(cx);

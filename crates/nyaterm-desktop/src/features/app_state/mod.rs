@@ -122,6 +122,10 @@ pub struct NyaTermApp {
     pub(in crate::features) update: gpui::Entity<super::update::UpdateStore>,
     pub(in crate::features) cloud_sync: CloudSyncFeatureState,
     pub(in crate::features) session: SessionFeatureState,
+    /// The serial hub and HTTP bridge over this machine's serial ports (see
+    /// `features::serial`). The hub is shared with `session`'s manager so a tab and
+    /// the bridge read one device.
+    pub(in crate::features) serial_bridge: crate::features::serial::SerialBridgeFeatureState,
     pub(in crate::features) activation: super::activation::ActivationFeatureState,
     pub(in crate::features) shell: ShellFeatureState,
     pub(in crate::features) sync_input: SyncInputFeatureState,

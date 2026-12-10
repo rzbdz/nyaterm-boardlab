@@ -1305,6 +1305,24 @@ impl NyaTermApp {
                         .into_any_element(),
                 )
             }
+            NavItem::SerialPorts => {
+                let palette = self.theme_palette();
+                Some(
+                    header_svg_icon_button(
+                        self.effective_ui_metrics(),
+                        palette,
+                        "serial-panel-header-refresh",
+                        "icons/fe/refresh.svg",
+                        t!("common.refresh"),
+                        true,
+                        cx.listener(move |this, _, _window, cx| {
+                            this.request_connection_serial_ports_refresh(cx);
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                )
+            }
             NavItem::Ports | NavItem::Services => {
                 let palette = self.theme_palette();
                 let kind = if panel == NavItem::Ports {

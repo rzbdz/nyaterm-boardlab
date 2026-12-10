@@ -358,6 +358,7 @@ impl AppShell {
                     store_runtime.blocking_client(),
                 ),
                 session_hub,
+                crate::features::serial::SerialBridgeFeatureState::new(),
                 cx,
             )
         });

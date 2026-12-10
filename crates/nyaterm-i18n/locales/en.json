@@ -5948,5 +5948,25 @@
     "pendingQuestions": "Questions %{count}",
     "pendingExternal": "External tool approvals %{count}",
     "pendingUnbound": "AI Assistant"
+  },
+  "serialPanel": {
+    "title": "Serial Ports",
+    "enable": "Share serial ports",
+    "enableHint": "Let boardlab (and other machines) read and type on this machine's serial ports",
+    "bridgeOn": "Shared at %{addr}",
+    "bridgeOff": "Not shared",
+    "listen": "Listen address",
+    "token": "Token",
+    "tokenPlaceholder": "empty: no token",
+    "openAll": "Open all",
+    "openPort": "Open",
+    "openedCount": "Opened %{count} serial ports",
+    "inUse": "in use",
+    "open": "open",
+    "closed": "closed",
+    "noPorts": "No serial ports found",
+    "presenceTyping": "%{who} is typing on this port; your input will interleave",
+    "presenceWatching": "%{who} is watching this port",
+    "profile": "Default"
   }
 }

@@ -5948,5 +5948,25 @@
     "pendingQuestions": "Questions : %{count}",
     "pendingExternal": "Approbations d’outils externes : %{count}",
     "pendingUnbound": "Assistant IA"
+  },
+  "serialPanel": {
+    "title": "Ports série",
+    "enable": "Partager les ports série",
+    "enableHint": "Autoriser boardlab (et d'autres machines) à lire et écrire sur les ports série de cette machine",
+    "bridgeOn": "Partagé sur %{addr}",
+    "bridgeOff": "Non partagé",
+    "listen": "Adresse d'écoute",
+    "token": "Jeton",
+    "tokenPlaceholder": "vide : pas de jeton",
+    "openAll": "Tout ouvrir",
+    "openPort": "Ouvrir",
+    "openedCount": "%{count} ports série ouverts",
+    "inUse": "utilisé",
+    "open": "ouvert",
+    "closed": "fermé",
+    "noPorts": "Aucun port série trouvé",
+    "presenceTyping": "%{who} tape sur ce port ; votre saisie s'entrelacera",
+    "presenceWatching": "%{who} observe ce port",
+    "profile": "Par défaut"
   }
 }

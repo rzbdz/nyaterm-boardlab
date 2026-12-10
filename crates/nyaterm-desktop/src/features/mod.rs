@@ -28,6 +28,7 @@ mod remote_desktop;
 mod root;
 mod runtime_jobs;
 mod selects;
+pub(crate) mod serial;
 pub(crate) mod session;
 mod settings;
 pub(crate) mod shell;

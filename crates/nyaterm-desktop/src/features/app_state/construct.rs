@@ -53,6 +53,7 @@ use rust_i18n::t;
 use std::collections::HashMap;
 use std::sync::Arc;
 impl NyaTermApp {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_bootstrap(
         runtime: AppRuntime,
         stores: crate::entities::UiStoreHandles,
@@ -60,6 +61,7 @@ impl NyaTermApp {
         workspace_init: crate::app_shell::WorkspaceInitSnapshot,
         store_clients: NyaTermStoreClients,
         session_hub: SessionHub,
+        serial_bridge: crate::features::serial::SerialBridgeFeatureState,
         cx: &mut Context<Self>,
     ) -> Self {
         let NyaTermProcessEntities {
@@ -70,6 +72,9 @@ impl NyaTermApp {
         } = process_entities;
         let completion_specs_dir = Some(runtime.config_dir().join("completions"));
         let session_manager = session_hub.manager();
+        // One owner of the serial devices, shared by terminal tabs and the bridge.
+        serial_bridge.attach(&session_manager);
+        let serial_bridge = serial_bridge;
         let android_devices = session_hub.android_devices();
         let ssh_connections = session_hub.ssh_connections();
         let security_keys = session_hub.security_keys();
@@ -476,6 +481,7 @@ impl NyaTermApp {
                 state
             },
             activation: Default::default(),
+            serial_bridge,
             session: SessionFeatureState::new(
                 session_manager,
                 security_keys,
@@ -556,6 +562,10 @@ impl NyaTermApp {
 
         app.update_custom_icons(custom_icons, cx);
         app.ensure_networktools_pump(cx);
+        // Share the serial ports at startup when the saved settings ask for it: the
+        // first window is drawn from a bridge that is already listening.
+        app.serial_bridge
+            .reconcile(&app.settings.summary().serial_bridge);
         // The cached settings panel starts on General, even before navigation
         // opens it. Build that tab's input before publishing its first snapshot.
         app.ensure_settings_tab_inputs(crate::models::SettingsTab::General, cx);
@@ -631,6 +641,7 @@ impl NyaTermApp {
             workspace_init,
             NyaTermStoreClients::new(store_ui, store_blocking),
             SessionHub::new(),
+            crate::features::serial::SerialBridgeFeatureState::new(),
             cx,
         );
         app._test_config_dir = Some(test_config_dir);

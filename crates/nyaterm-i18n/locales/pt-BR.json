@@ -5948,5 +5948,25 @@
     "pendingQuestions": "Perguntas %{count}",
     "pendingExternal": "Aprovações de ferramentas externas %{count}",
     "pendingUnbound": "Assistente de IA"
+  },
+  "serialPanel": {
+    "title": "Portas seriais",
+    "enable": "Compartilhar portas seriais",
+    "enableHint": "Permitir que o boardlab (e outras máquinas) leiam e digitem nas portas seriais desta máquina",
+    "bridgeOn": "Compartilhado em %{addr}",
+    "bridgeOff": "Não compartilhado",
+    "listen": "Endereço de escuta",
+    "token": "Token",
+    "tokenPlaceholder": "vazio: sem token",
+    "openAll": "Abrir todas",
+    "openPort": "Abrir",
+    "openedCount": "%{count} portas seriais abertas",
+    "inUse": "em uso",
+    "open": "aberta",
+    "closed": "fechada",
+    "noPorts": "Nenhuma porta serial encontrada",
+    "presenceTyping": "%{who} está digitando nesta porta; sua entrada vai se intercalar",
+    "presenceWatching": "%{who} está observando esta porta",
+    "profile": "Padrão"
   }
 }

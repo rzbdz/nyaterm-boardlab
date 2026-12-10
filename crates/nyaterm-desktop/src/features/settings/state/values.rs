@@ -345,6 +345,33 @@ impl SettingsFeatureState {
     pub(in crate::features) fn set_host_key_policy(&mut self, policy: &str) {
         self.summary.host_key_policy = policy.to_string();
     }
+    pub(in crate::features) fn set_serial_alias(&mut self, port: &str, alias: &str) {
+        let port = port.trim();
+        if port.is_empty() {
+            return;
+        }
+        if alias.trim().is_empty() {
+            self.summary.serial_bridge.aliases.remove(port);
+        } else {
+            self.summary
+                .serial_bridge
+                .aliases
+                .insert(port.to_string(), alias.trim().to_string());
+        }
+    }
+    pub(in crate::features) fn set_serial_bridge_enabled(&mut self, enabled: bool) {
+        self.summary.serial_bridge.enabled = enabled;
+    }
+    pub(in crate::features) fn set_serial_bridge_listen(&mut self, addr: String, port: u16) {
+        self.summary.serial_bridge.addr = addr;
+        self.summary.serial_bridge.port = port;
+    }
+    pub(in crate::features) fn set_serial_bridge_token(&mut self, token: String) {
+        self.summary.serial_bridge.token = token;
+    }
+    pub(in crate::features) fn set_serial_profile(&mut self, profile: nyaterm_core::SerialProfile) {
+        self.summary.serial_profile = profile;
+    }
     pub(in crate::features) fn toggle_recording_auto_start(&mut self) {
         self.summary.recording_auto_start = !self.summary.recording_auto_start;
     }

@@ -163,6 +163,7 @@ impl NyaTermApp {
                 snapshot.ai_secret_draft,
             );
             self.reconcile_mcp_after_shared_settings(&previous_mcp, cx);
+            self.reconcile_serial_bridge_after_shared_settings(cx);
             self.cloud_sync.replace_settings(
                 snapshot.cloud_sync_settings,
                 snapshot.cloud_sync_secret_draft,

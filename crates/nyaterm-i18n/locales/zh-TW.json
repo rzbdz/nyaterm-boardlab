@@ -5948,5 +5948,25 @@
     "pendingQuestions": "待回答 %{count}",
     "pendingExternal": "外部工具審批 %{count}",
     "pendingUnbound": "AI 助手"
+  },
+  "serialPanel": {
+    "title": "序列埠",
+    "enable": "共享序列埠給 boardlab",
+    "enableHint": "讓 boardlab（和其他機器）讀寫這台機器上的序列埠",
+    "bridgeOn": "已共享：%{addr}",
+    "bridgeOff": "未共享",
+    "listen": "監聽位址",
+    "token": "權杖",
+    "tokenPlaceholder": "留空表示不要權杖",
+    "openAll": "全部開啟",
+    "openPort": "開啟",
+    "openedCount": "開啟了 %{count} 個序列埠",
+    "inUse": "使用中",
+    "open": "已開啟",
+    "closed": "未開啟",
+    "noPorts": "沒有找到序列埠",
+    "presenceTyping": "%{who} 正在這個序列埠上輸入，你的輸入會和對方交錯",
+    "presenceWatching": "%{who} 正在看這個序列埠",
+    "profile": "預設"
   }
 }

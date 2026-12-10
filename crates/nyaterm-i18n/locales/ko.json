@@ -5948,5 +5948,25 @@
     "pendingQuestions": "답변 대기 %{count}",
     "pendingExternal": "외부 도구 승인 %{count}",
     "pendingUnbound": "AI 도우미"
+  },
+  "serialPanel": {
+    "title": "시리얼 포트",
+    "enable": "시리얼 포트 공유",
+    "enableHint": "boardlab(및 다른 머신)이 이 머신의 시리얼 포트를 읽고 입력하게 합니다",
+    "bridgeOn": "%{addr} 에서 공유 중",
+    "bridgeOff": "공유 안 함",
+    "listen": "수신 주소",
+    "token": "토큰",
+    "tokenPlaceholder": "비우면 토큰 없음",
+    "openAll": "모두 열기",
+    "openPort": "열기",
+    "openedCount": "시리얼 포트 %{count} 개를 열었습니다",
+    "inUse": "사용 중",
+    "open": "열림",
+    "closed": "닫힘",
+    "noPorts": "시리얼 포트를 찾을 수 없습니다",
+    "presenceTyping": "%{who} 님이 이 포트에 입력 중이라 입력이 섞입니다",
+    "presenceWatching": "%{who} 님이 이 포트를 보고 있습니다",
+    "profile": "기본"
   }
 }

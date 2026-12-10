@@ -72,6 +72,7 @@ pub(crate) enum NavItem {
     SecurityAuth,
     SyncBackupHistory,
     Recording,
+    SerialPorts,
 }
 
 impl NavItem {
@@ -98,6 +99,7 @@ impl NavItem {
             NavItem::SecurityAuth => "securityAuth.title",
             NavItem::SyncBackupHistory => "panel.syncBackupHistory",
             NavItem::Recording => "recording.panelTitle",
+            NavItem::SerialPorts => "serialPanel.title",
             NavItem::Workspace => return None,
         })
     }
@@ -126,6 +128,7 @@ impl NavItem {
             NavItem::SecurityAuth => "Security / Auth",
             NavItem::SyncBackupHistory => "Sync / Backup",
             NavItem::Recording => "Recording",
+            NavItem::SerialPorts => "Serial Ports",
         }
     }
 
@@ -151,6 +154,7 @@ impl NavItem {
             NavItem::SyncBackupHistory => "Cloud Sync",
             NavItem::SecurityAuth => "Security",
             NavItem::Recording => "Recording",
+            NavItem::SerialPorts => "Serial",
             NavItem::Settings => "Settings",
             NavItem::Plugins => "Plugins",
             NavItem::Workspace => "Workspace",
@@ -182,6 +186,7 @@ impl NavItem {
             NavItem::Services => "icons/services.svg",
             NavItem::NetworkTools => "icons/networktools.svg",
             NavItem::Recording => "icons/record.svg",
+            NavItem::SerialPorts => "icons/ports.svg",
             NavItem::Workspace => "icons/workspace.svg",
         }
     }
@@ -214,6 +219,7 @@ impl NavItem {
                 | NavItem::Docker
                 | NavItem::Ports
                 | NavItem::Services
+                | NavItem::SerialPorts
                 | NavItem::Recording
                 | NavItem::Workspace
         )
@@ -248,6 +254,7 @@ impl NavItem {
             NavItem::SecurityAuth => "securityAuth",
             NavItem::SyncBackupHistory => "syncBackupHistory",
             NavItem::Recording => "recording",
+            NavItem::SerialPorts => "serialPorts",
         }
     }
 
@@ -275,6 +282,7 @@ impl NavItem {
             "securityAuth" | "security" => Some(NavItem::SecurityAuth),
             "syncBackupHistory" | "syncBackup" => Some(NavItem::SyncBackupHistory),
             "recording" => Some(NavItem::Recording),
+            "serialPorts" | "serial" => Some(NavItem::SerialPorts),
             _ => None,
         }
     }
@@ -495,6 +503,7 @@ impl ActivityBarLayoutState {
         for (id, zone, anchor) in [
             ("portsManager", ActivityBarZone::RightTop, "dockerManager"),
             ("servicesManager", ActivityBarZone::RightTop, "portsManager"),
+            ("serialPorts", ActivityBarZone::RightTop, "servicesManager"),
             ("networktools", ActivityBarZone::LeftTop, "network"),
         ] {
             if self.find_entry(id).is_some() {

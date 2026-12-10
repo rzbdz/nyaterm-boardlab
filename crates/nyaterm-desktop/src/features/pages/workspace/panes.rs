@@ -172,7 +172,15 @@ impl NyaTermApp {
             self.terminal_canvas_for(session_id.clone(), cx)
                 .into_any_element()
         };
-        self.with_session_notice_bar(&session_id, content, cx)
+        let content = self.with_session_notice_bar(&session_id, content, cx);
+        self.ensure_serial_presence_pump(cx);
+        match self.serial_presence_hint(&session_id) {
+            Some(hint) => {
+                let palette = self.theme_palette();
+                crate::features::serial::with_serial_presence_bar(hint, content, &palette)
+            }
+            None => content,
+        }
     }
 
     /// Content for one workspace tab: the owning root's pane tree when the
