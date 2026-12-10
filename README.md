@@ -272,7 +272,7 @@ Download installers from [nyaterm.app](https://nyaterm.app) or the [Releases](ht
 | SSH | Linux / Unix remote servers | Supports SFTP, OTP, resource / GPU / process / Docker monitoring, proxy, jump host, tunnels, and per-connection algorithm preferences |
 | Local Terminal | Local shell workflows | Uses your local shell path and working directory |
 | Telnet | Legacy network devices or lab systems | Lightweight terminal session without SSH-only features, with `Backspace Mode` for `Ctrl+H (BS)` or `DEL (0x7F)` |
-| Serial | Routers, boards, embedded devices | Configurable port, baud rate, data bits, parity, stop bits, and `Backspace Mode` |
+| Serial | Routers, boards, embedded devices | Configurable port, baud rate, data bits, parity, stop bits, and `Backspace Mode`; the Serial Ports panel opens every port and can share them over HTTP for a remote lab tool |
 
 ---
 

@@ -18,9 +18,11 @@ in `docs-site/src/data/changelogData.ts`; update both locations when preparing a
 
 - **credentials:** Select multiple saved accounts in one credential group to share prompt rules and enabled state. Terminal suggestions and protected password actions remain bound to each selected account.
 - **credentials:** Reference a saved account's current username and password from an explicitly configured terminal credential, or create a linked credential from an account's context menu. Prompt rules and enabled state remain independent; accounts are never automatically offered as credentials.
+- **serial:** Share this machine's serial ports over HTTP for a remote lab tool such as boardlab to read and type on, while the window shows who is remote and whether they are typing. A Serial Ports panel opens every port in one click and names them; one serial profile (115200 8N1 UTF-8 by default) is what new tabs and the shared bridge open with.
 
 ### Compatibility
 
+- Serial sharing is off until switched on, and its settings and the serial profile load with defaults in an existing configuration. Legacy `ttyS` names with no UART behind them are no longer listed as ports.
 - Multi-account credentials use an explicit group source. Existing single-account credentials keep their original format; earlier account-reference versions treat groups as unsupported rather than choosing a member.
 - Existing independent credentials and encrypted backups remain readable. Linked credentials require a version that supports account references; older applications must not be used to edit them. References survive backups and missing accounts remain repairable. The fixed cloud-sync scope continues to exclude accounts and credentials.
 
