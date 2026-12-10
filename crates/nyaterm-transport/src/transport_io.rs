@@ -93,6 +93,14 @@ pub struct SerialTransport {
     pub(crate) stop_reader: Arc<AtomicBool>,
     pub(crate) reader_thread: Option<JoinHandle<()>>,
     pub(crate) flow_control: nyaterm_core::models::connection::SerialFlowControl,
+    /// The serial hub this session reads and writes through, when one is attached
+    /// (the desktop and its HTTP bridge share one device this way). Dropping it
+    /// closes the device when the last subscriber leaves.
+    pub(crate) hub: Option<(
+        crate::serial_hub::SerialHub,
+        Arc<crate::serial_hub::SerialPortLease>,
+        String,
+    )>,
 }
 
 pub(crate) struct QueuedTransportWriter {
@@ -652,17 +660,16 @@ impl TerminalTransport for TmuxPaneTransport {
 
 impl TerminalTransport for SerialTransport {
     fn write(&mut self, data: &[u8]) -> anyhow::Result<()> {
-        self.writer.command_tx.check_capacity(data.len())?;
         let data = if self.backspace_as_bs {
             remap_del_to_bs(data)
         } else {
             data.to_vec()
         };
-        self.writer.write(data)
+        self.write_bytes(data)
     }
 
     fn write_raw(&mut self, data: &[u8]) -> anyhow::Result<()> {
-        self.writer.write_slice(data)
+        self.write_bytes(data.to_vec())
     }
 
     fn resize(
@@ -683,7 +690,29 @@ impl TerminalTransport for SerialTransport {
         if let Some(reader_thread) = self.reader_thread.take() {
             let _ = reader_thread.join();
         }
+        // Dropping the hub lease closes the device once nothing else holds it.
+        self.hub = None;
         Ok(())
+    }
+}
+
+impl SerialTransport {
+    /// Write `data` to the board: through the hub when one is attached (so a tab
+    /// and the HTTP bridge share one device), else directly through this session's
+    /// writer.
+    fn write_bytes(&mut self, data: Vec<u8>) -> anyhow::Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        match &self.hub {
+            Some((hub, _, port_name)) => hub
+                .write(port_name, &data)
+                .map_err(|error| anyhow::anyhow!(error.message)),
+            None => {
+                self.writer.command_tx.check_capacity(data.len())?;
+                self.writer.write(data)
+            }
+        }
     }
 }
 

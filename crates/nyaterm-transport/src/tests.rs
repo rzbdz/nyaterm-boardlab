@@ -3989,6 +3989,7 @@ fn transfer_backpressure_retries_without_reordering_and_is_cancellable() {
                 stop_reader: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 reader_thread: None,
                 flow_control: nyaterm_core::models::connection::SerialFlowControl::None,
+                hub: None,
             }),
         );
         let worker_manager = manager.clone();

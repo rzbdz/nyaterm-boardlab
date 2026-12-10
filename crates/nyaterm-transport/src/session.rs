@@ -31,6 +31,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+/// Lines of a port's backlog a terminal tab opens with.
+const WATCH_HISTORY_LINES: usize = 2000;
+
 pub struct SessionManager {
     /// Arc-shared so the SSH worker can register tmux pane sessions while
     /// control mode is active, without owning the whole manager.
@@ -40,6 +43,9 @@ pub struct SessionManager {
     pub(crate) shell_environment: Arc<ShellEnvironmentCache>,
     pub(crate) ssh_services: SshSessionServices,
     pub(crate) reaper: Mutex<Option<Reaper<ManagedSession>>>,
+    /// The serial hub serial sessions and the HTTP bridge share, when one is
+    /// attached. `None` keeps the direct-open behaviour.
+    pub(crate) serial_hub: Mutex<Option<crate::serial_hub::SerialHub>>,
 }
 
 pub(crate) enum ManagedSession {
@@ -229,7 +235,22 @@ impl SessionManager {
             next_event_consumer_id: AtomicU64::new(1),
             shell_environment: ShellEnvironmentCache::global(),
             reaper: Mutex::new(None),
+            serial_hub: Mutex::new(None),
         }
+    }
+
+    /// Share one serial hub with this manager's sessions. A session opened after
+    /// this reads and writes through the hub (so the desktop and an HTTP bridge
+    /// share the device); sessions already open keep their own handle until they
+    /// close.
+    pub fn set_serial_hub(&self, hub: Option<crate::serial_hub::SerialHub>) {
+        if let Ok(mut slot) = self.serial_hub.lock() {
+            *slot = hub;
+        }
+    }
+
+    pub fn serial_hub(&self) -> Option<crate::serial_hub::SerialHub> {
+        self.serial_hub.lock().ok().and_then(|slot| slot.clone())
     }
 
     pub(crate) fn ensure_reaper(&self) -> Result<(), SessionError> {
@@ -910,6 +931,83 @@ impl SessionManager {
     ) -> Result<SessionInfo, SessionError> {
         self.ensure_reaper()?;
         let session_id = uuid::Uuid::new_v4().to_string();
+        let info = SessionInfo {
+            id: session_id.clone(),
+            name: config.name.clone(),
+            kind: SessionKind::Serial,
+            working_dir: None,
+            cols: 80,
+            rows: 24,
+        };
+        // With a hub attached, read (and write) through it: the desktop's tab and
+        // the HTTP bridge share one device, and the backlog seeds the tab. Without
+        // one, the session opens the device itself, exactly as before.
+        if let Some(hub) = self.serial_hub() {
+            let queue = self.event_queue.clone();
+            let lost_queue = queue.clone();
+            let output_id = session_id.clone();
+            let lost_id = session_id.clone();
+            let (lease, history) = hub
+                .attach_session(
+                    &config,
+                    &session_id,
+                    WATCH_HISTORY_LINES,
+                    move |data| {
+                        queue.push(crate::SessionEvent::Output {
+                            session_id: output_id.clone(),
+                            data,
+                        });
+                    },
+                    move |reason| {
+                        lost_queue.push(crate::SessionEvent::Exited {
+                            session_id: lost_id,
+                            reason,
+                        });
+                    },
+                    Arc::new(AtomicBool::new(false)),
+                )
+                .map_err(|error| SessionError::OpenSerial {
+                    port_name: config.port_name.clone(),
+                    source: serialport::Error {
+                        kind: serialport::ErrorKind::Unknown,
+                        description: error.message,
+                    },
+                })?;
+            // The backlog is the tab's opening output, pushed before live bytes so
+            // a person sees what the port printed before they attached.
+            if !history.is_empty() {
+                let mut seeded = history.join("\n").into_bytes();
+                seeded.push(b'\n');
+                self.event_queue.push(crate::SessionEvent::Output {
+                    session_id: session_id.clone(),
+                    data: seeded,
+                });
+            }
+            let session = SerialTransport {
+                flow_control: config.flow_control,
+                info: info.clone(),
+                writer: QueuedTransportWriter::spawn_serial(
+                    session_id.clone(),
+                    std::io::sink(),
+                    WriterFlushPolicy::Never,
+                    self.event_queue.clone(),
+                )
+                .map_err(SessionError::Worker)?,
+                backspace_as_bs: nyaterm_core::terminal::connection_input::BackspaceMode::parse(
+                    &config.backspace_mode,
+                )
+                    == nyaterm_core::terminal::connection_input::BackspaceMode::Backspace,
+                stop_reader: Arc::new(AtomicBool::new(false)),
+                reader_thread: None,
+                hub: Some((hub, lease, config.port_name.clone())),
+            };
+            self.sessions
+                .lock()
+                .map_err(|_| SessionError::LockPoisoned)?
+                .insert(session_id, ManagedSession::Serial(session));
+            return Ok(info);
+        }
+
         let port = open_serial_port(&config).map_err(|source| SessionError::OpenSerial {
             port_name: config.port_name.clone(),
             source,
@@ -920,15 +1018,6 @@ impl SessionManager {
                 session_id: session_id.clone(),
                 source,
             })?;
-
-        let info = SessionInfo {
-            id: session_id.clone(),
-            name: config.name,
-            kind: SessionKind::Serial,
-            working_dir: None,
-            cols: 80,
-            rows: 24,
-        };
         let mut sessions = self
             .sessions
             .lock()
@@ -961,6 +1050,7 @@ impl SessionManager {
                 == nyaterm_core::terminal::connection_input::BackspaceMode::Backspace,
             stop_reader,
             reader_thread: Some(reader_thread),
+            hub: None,
         };
 
         sessions.insert(session_id, ManagedSession::Serial(session));
@@ -1562,6 +1652,15 @@ impl Default for SessionManager {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The desktop-facing shape of one enumerated serial port, by name.
+pub(crate) fn serial_port_info_of(port_name: &str) -> Option<SerialPortInfo> {
+    serialport::available_ports()
+        .ok()?
+        .into_iter()
+        .find(|port| port.port_name == port_name)
+        .map(serial_port_info)
 }
 
 /// Whether a `/dev/ttySN` node has no hardware behind it.
