@@ -976,6 +976,10 @@ impl SessionManager {
             })?
             .into_iter()
             .map(serial_port_info)
+            // A Linux kernel built with the 8250 driver offers every possible
+            // legacy name up to `nr_uarts` (32 by default), most of them with no
+            // UART behind them. Keep only the ones this machine really has.
+            .filter(|info| !is_phantom_legacy_uart(&info.port_name))
             .collect::<Vec<_>>();
         // Natural port order so `COM9` follows `COM8` instead of `COM10`.
         ports.sort_by(|left, right| {
@@ -1560,6 +1564,31 @@ impl Default for SessionManager {
     }
 }
 
+/// Whether a `/dev/ttySN` node has no hardware behind it.
+///
+/// The 8250 driver registers `ttyS0`…`ttyS31` at boot; only some are bound to a
+/// real UART. sysfs says which: a live port has a nonzero `type` (16550, one of
+/// the 8250 family) or a nonzero I/O port. A machine without sysfs (a container,
+/// another OS) keeps every port: guessing no would hide the only one there is.
+fn is_phantom_legacy_uart(port_name: &str) -> bool {
+    let Some(number) = port_name.strip_prefix("/dev/ttyS") else {
+        return false;
+    };
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let base = format!("/sys/class/tty/ttyS{number}");
+    let read = |name: &str| std::fs::read_to_string(std::path::Path::new(&base).join(name)).ok();
+    let Some(port) = read("port") else {
+        // No sysfs entry: the node is what it says it is.
+        return false;
+    };
+    let uart_type = read("type").unwrap_or_default();
+    let has_hardware =
+        uart_type.trim() != "0" || port.trim().strip_prefix("0x").is_some_and(|hex| hex != "0");
+    !has_hardware
+}
+
 /// Flattens the platform enumeration into the desktop-facing shape.
 ///
 /// Driver-supplied strings are trimmed and dropped when blank so the UI never
@@ -1593,4 +1622,40 @@ fn non_empty(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod legacy_uart_tests {
+    use super::is_phantom_legacy_uart;
+
+    #[test]
+    fn only_legacy_names_are_judged() {
+        assert!(!is_phantom_legacy_uart("/dev/ttyUSB0"));
+        assert!(!is_phantom_legacy_uart("/dev/ttyACM0"));
+        assert!(!is_phantom_legacy_uart("COM3"));
+        assert!(!is_phantom_legacy_uart("/dev/ttyS"));
+        assert!(!is_phantom_legacy_uart("/dev/ttySx"));
+    }
+
+    #[test]
+    fn a_kernel_with_no_sysfs_keeps_every_port() {
+        // `ttyS999` has no sysfs entry, which is what a container looks like: keep it.
+        assert!(!is_phantom_legacy_uart("/dev/ttyS999"));
+    }
+
+    #[test]
+    fn a_legacy_name_with_no_uart_behind_it_is_dropped() {
+        // The host this test runs on offers ttyS0 by number; a machine whose
+        // kernel has 32 UART slots but one UART is what the filter is for. Only
+        // assert what sysfs says here, so the test holds on a laptop and a server.
+        let path = std::path::Path::new("/sys/class/tty/ttyS31");
+        if !path.exists() {
+            return;
+        }
+        let uart_type = std::fs::read_to_string(path.join("type")).unwrap_or_default();
+        let port = std::fs::read_to_string(path.join("port")).unwrap_or_default();
+        let hardware =
+            uart_type.trim() != "0" || port.trim().strip_prefix("0x").is_some_and(|hex| hex != "0");
+        assert_eq!(is_phantom_legacy_uart("/dev/ttyS31"), !hardware);
+    }
 }
