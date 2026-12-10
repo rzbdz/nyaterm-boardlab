@@ -408,7 +408,103 @@ pub enum RecordingRotationPolicy {
     },
 }
 
+/// A serial port profile: the parameters a serial session opens a device with.
+/// It is the default a person's tabs and the HTTP bridge use, so a bench of boards
+/// at one rate needs no per-connection setup.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SerialProfile {
+    #[serde(default = "default_serial_profile_baud")]
+    pub baud_rate: u32,
+    #[serde(default = "default_serial_profile_data_bits")]
+    pub data_bits: u8,
+    #[serde(default = "default_serial_profile_parity")]
+    pub parity: String,
+    #[serde(default = "default_serial_profile_stop_bits")]
+    pub stop_bits: String,
+    #[serde(default)]
+    pub flow_control: crate::models::connection::SerialFlowControl,
+    /// Text encoding of the console (`UTF-8`, `GBK`, …), as a connection stores it.
+    #[serde(default = "default_serial_profile_encoding")]
+    pub encoding: String,
+}
+
+fn default_serial_profile_baud() -> u32 {
+    115_200
+}
+fn default_serial_profile_data_bits() -> u8 {
+    8
+}
+fn default_serial_profile_parity() -> String {
+    "none".to_string()
+}
+fn default_serial_profile_stop_bits() -> String {
+    "1".to_string()
+}
+fn default_serial_profile_encoding() -> String {
+    "UTF-8".to_string()
+}
+
+impl Default for SerialProfile {
+    fn default() -> Self {
+        Self {
+            baud_rate: default_serial_profile_baud(),
+            data_bits: default_serial_profile_data_bits(),
+            parity: default_serial_profile_parity(),
+            stop_bits: default_serial_profile_stop_bits(),
+            flow_control: Default::default(),
+            encoding: default_serial_profile_encoding(),
+        }
+    }
+}
+
+/// How the serial bridge (the console service boardlab attaches to) listens.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SerialBridgeSettings {
+    /// Run the bridge while the application is open.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Bind address; `127.0.0.1` keeps it local, `0.0.0.0` lets the LAN reach it.
+    #[serde(default = "default_serial_bridge_addr")]
+    pub addr: String,
+    /// Listen port; 0 asks the OS for a free one (shown in the panel).
+    #[serde(default = "default_serial_bridge_port")]
+    pub port: u16,
+    /// Bearer token every request must carry. Empty: no authentication (only
+    /// sensible on a trusted loopback).
+    #[serde(default)]
+    pub token: String,
+    /// The machine's title, as `GET /v1/hosts` reports it.
+    #[serde(default = "default_serial_bridge_host_title")]
+    pub host_title: String,
+    /// Port ids as a person renamed them (`/dev/ttyUSB0` → `bench-a`).
+    #[serde(default)]
+    pub aliases: std::collections::BTreeMap<String, String>,
+}
+
+fn default_serial_bridge_addr() -> String {
+    "127.0.0.1".to_string()
+}
+fn default_serial_bridge_port() -> u16 {
+    0
+}
+fn default_serial_bridge_host_title() -> String {
+    "nyaterm".to_string()
+}
+
+impl Default for SerialBridgeSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            addr: default_serial_bridge_addr(),
+            port: default_serial_bridge_port(),
+            token: String::new(),
+            host_title: default_serial_bridge_host_title(),
+            aliases: Default::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppSettingsSummary {
     pub theme: String,
     #[serde(default)]
@@ -505,6 +601,13 @@ pub struct AppSettingsSummary {
     /// print a prompt on input come straight back to the command line.
     #[serde(default = "default_serial_reconnect_send_enter")]
     pub terminal_serial_reconnect_send_enter: bool,
+    /// The profile a serial tab and the bridge open a port with when nobody says
+    /// otherwise (115200 8N1 UTF-8 by default).
+    #[serde(default)]
+    pub serial_profile: SerialProfile,
+    /// The HTTP console service boardlab attaches to, over this machine's ports.
+    #[serde(default)]
+    pub serial_bridge: SerialBridgeSettings,
     /// Retained only to round-trip legacy settings; no longer affects terminal behavior.
     #[serde(default)]
     pub terminal_low_latency_mode: bool,
@@ -872,6 +975,8 @@ impl Default for AppSettingsSummary {
             terminal_paste_image_as_path: true,
             terminal_reconnect_restore_cwd: false,
             terminal_serial_reconnect_send_enter: default_serial_reconnect_send_enter(),
+            serial_profile: SerialProfile::default(),
+            serial_bridge: SerialBridgeSettings::default(),
             terminal_low_latency_mode: false,
             terminal_zebra_stripes_enabled: default_terminal_zebra_stripes_enabled(),
             terminal_zebra_stripes_by_row: false,
