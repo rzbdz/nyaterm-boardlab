@@ -308,6 +308,14 @@ impl ConnectionStore {
                 &["terminal", "serial_reconnect_send_enter"],
                 false,
             ),
+            serial_profile: json_path(&value, &["serial", "profile"])
+                .cloned()
+                .and_then(|raw| serde_json::from_value(raw).ok())
+                .unwrap_or_default(),
+            serial_bridge: json_path(&value, &["serial", "bridge"])
+                .cloned()
+                .and_then(|raw| serde_json::from_value(raw).ok())
+                .unwrap_or_default(),
             terminal_low_latency_mode: json_bool(&value, &["terminal", "low_latency_mode"], false),
             terminal_zebra_stripes_enabled: json_bool(
                 &value,
@@ -1658,6 +1666,12 @@ impl ConnectionStore {
             &["terminal", "serial_reconnect_send_enter"],
             serde_json::Value::Bool(settings.terminal_serial_reconnect_send_enter),
         );
+        if let Ok(profile) = serde_json::to_value(&settings.serial_profile) {
+            set_nested_json_value(&mut value, &["serial", "profile"], profile);
+        }
+        if let Ok(bridge) = serde_json::to_value(&settings.serial_bridge) {
+            set_nested_json_value(&mut value, &["serial", "bridge"], bridge);
+        }
         set_nested_json_value(
             &mut value,
             &["terminal", "low_latency_mode"],
@@ -3130,6 +3144,50 @@ mod language_tests {
             .unwrap();
         assert_eq!(snapshot.settings.language, "zh-CN");
         assert_eq!(fresh.load_app_settings_summary().unwrap().language, "zh-CN");
+    }
+
+    #[test]
+    fn serial_profile_and_bridge_round_trip() {
+        use nyaterm_core::{SerialBridgeSettings, SerialProfile};
+        let dir = TestTempDir::new("nyaterm-serial-settings");
+        let store = ConnectionStore::open(dir.path()).unwrap();
+        let mut summary = store.load_app_settings_summary().unwrap();
+        assert_eq!(summary.serial_profile, SerialProfile::default());
+        assert!(!summary.serial_bridge.enabled);
+        assert_eq!(summary.serial_bridge.addr, "127.0.0.1");
+        summary.serial_profile.baud_rate = 921_600;
+        summary.serial_profile.encoding = "GBK".to_string();
+        summary.serial_bridge.enabled = true;
+        summary.serial_bridge.port = 8765;
+        summary.serial_bridge.token = "secret".to_string();
+        summary
+            .serial_bridge
+            .aliases
+            .insert("/dev/ttyUSB0".to_string(), "bench-a".to_string());
+        store.save_terminal_settings(&summary).unwrap();
+        let reloaded = store.load_app_settings_summary().unwrap();
+        assert_eq!(reloaded.serial_profile.baud_rate, 921_600);
+        assert_eq!(reloaded.serial_profile.encoding, "GBK");
+        assert_eq!(reloaded.serial_bridge, summary.serial_bridge);
+        assert_eq!(
+            reloaded
+                .serial_bridge
+                .aliases
+                .get("/dev/ttyUSB0")
+                .map(String::as_str),
+            Some("bench-a")
+        );
+        // A document written before the serial keys existed still loads with the
+        // documented defaults (115200, UTF-8, bridge off).
+        let legacy_dir = TestTempDir::new("nyaterm-serial-settings-legacy");
+        let legacy = ConnectionStore::open(legacy_dir.path()).unwrap();
+        legacy
+            .save_settings_value(&json!({"ui": {"language": "en"}}))
+            .unwrap();
+        let defaults = legacy.load_app_settings_summary().unwrap();
+        assert_eq!(defaults.serial_profile.baud_rate, 115_200);
+        assert_eq!(defaults.serial_profile.encoding, "UTF-8");
+        assert_eq!(defaults.serial_bridge, SerialBridgeSettings::default());
     }
 
     #[test]
