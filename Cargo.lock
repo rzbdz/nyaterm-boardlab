@@ -7615,6 +7615,7 @@ dependencies = [
  "nyaterm-remote-desktop",
  "nyaterm-remote-monitor-gpui",
  "nyaterm-remote-ops",
+ "nyaterm-serial-bridge",
  "nyaterm-store",
  "nyaterm-sync",
  "nyaterm-terminal",
@@ -7958,6 +7959,28 @@ dependencies = [
  "tracing",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "nyaterm-serial-bridge"
+version = "2.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "nyaterm-core",
+ "nyaterm-transport",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

@@ -45,6 +45,7 @@ members = [
     "crates/nyaterm-terminal-runtime",
     "crates/nyaterm-translation-client",
     "crates/nyaterm-transport",
+    "crates/nyaterm-serial-bridge",
     "crates/nyaterm-ui",
     "crates/nyaterm-updater",
     "crates/nyaterm-windows-rdp",
@@ -153,6 +154,7 @@ nyaterm-recording = { path = "crates/nyaterm-recording" }
 nyaterm-remote-ops = { path = "crates/nyaterm-remote-ops" }
 nyaterm-files = { path = "crates/nyaterm-files" }
 nyaterm-transport = { path = "crates/nyaterm-transport" }
+nyaterm-serial-bridge = { path = "crates/nyaterm-serial-bridge" }
 nyaterm-ui = { path = "crates/nyaterm-ui" }
 nyaterm-updater = { path = "crates/nyaterm-updater" }
 percent-encoding = "=2.3.2"

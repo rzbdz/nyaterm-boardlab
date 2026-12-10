@@ -47,6 +47,7 @@ nyaterm-sync.workspace = true
 nyaterm-terminal.workspace = true
 nyaterm-terminal-gpui.workspace = true
 nyaterm-terminal-runtime.workspace = true
+nyaterm-serial-bridge.workspace = true
 nyaterm-transport.workspace = true
 nyaterm-recording.workspace = true
 nyaterm-remote-ops.workspace = true
