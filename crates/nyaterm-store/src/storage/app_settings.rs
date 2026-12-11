@@ -2483,6 +2483,9 @@ fn default_activity_right_bottom() -> Vec<String> {
     vec![
         "quickCmdBar".to_string(),
         "serialSend".to_string(),
+        // The serial panel belongs in a fresh install's bar: it is where a port is
+        // shared with boardlab (keep in step with nyaterm-core's default).
+        "serialPorts".to_string(),
         "recording".to_string(),
         "lock".to_string(),
     ]

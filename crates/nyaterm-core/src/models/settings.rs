@@ -529,7 +529,7 @@ impl Default for SerialBridgeSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppSettingsSummary {
     pub theme: String,
     #[serde(default)]

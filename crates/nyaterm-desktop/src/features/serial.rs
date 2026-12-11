@@ -98,10 +98,6 @@ pub(crate) struct SerialBridgeFeatureState {
 }
 
 impl SerialBridgeFeatureState {
-    pub(crate) fn new() -> Self {
-        Self::with_shared(SerialShared::new())
-    }
-
     pub(crate) fn with_shared(shared: SerialShared) -> Self {
         Self {
             shared,
@@ -112,11 +108,6 @@ impl SerialBridgeFeatureState {
             ports_refreshed_at: None,
             open_all_pending: false,
         }
-    }
-
-    /// The hub every serial session on this machine shares.
-    pub(crate) fn hub(&self) -> SerialHub {
-        self.shared.hub()
     }
 
     /// Route this manager's serial sessions through the hub, so a tab and the
@@ -267,12 +258,6 @@ impl SerialBridgeFeatureState {
         }
         self.presence = presence;
         true
-    }
-}
-
-impl Default for SerialBridgeFeatureState {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

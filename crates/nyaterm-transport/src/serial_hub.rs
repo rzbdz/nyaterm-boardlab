@@ -639,7 +639,7 @@ impl SerialSubscription {
 
 #[cfg(test)]
 mod fixture_tests {
-    use super::*;
+    use super::{SerialHub, SerialHubEvent};
     use std::collections::VecDeque;
     use std::sync::Condvar;
     use std::time::Duration;

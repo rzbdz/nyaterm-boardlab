@@ -150,15 +150,3 @@ pub(in crate::features) enum ForkUpdateState {
     Ready(nyaterm_updater::github::ForkRelease),
     Unavailable(String),
 }
-
-impl ForkUpdateState {
-    pub(in crate::features) fn version(&self) -> String {
-        match self {
-            Self::Available(release) | Self::Downloading(release) | Self::Ready(release) => {
-                release.version.clone()
-            }
-            Self::UpToDate => "最新".to_string(),
-            Self::Unavailable(error) => error.clone(),
-        }
-    }
-}
