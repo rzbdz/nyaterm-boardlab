@@ -678,6 +678,9 @@ impl NyaTermApp {
         self.disconnect_recording_for_session(&session_id);
         let _ = self.session.manager().close(&session_id);
         if known_session {
+            // A serial tab whose device went away is brought back by itself, by
+            // USB identity, with no prompt (see `features::serial_reconnect`).
+            self.queue_serial_reconnect(&session_id, cx);
             // Keep the tab so the user can reconnect (Tauri disconnected pane).
             self.mark_session_disconnected(&session_id, cx);
             self.shell.set_status(

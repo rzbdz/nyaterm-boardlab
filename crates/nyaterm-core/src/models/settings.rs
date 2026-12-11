@@ -466,7 +466,8 @@ pub struct SerialBridgeSettings {
     /// Bind address; `127.0.0.1` keeps it local, `0.0.0.0` lets the LAN reach it.
     #[serde(default = "default_serial_bridge_addr")]
     pub addr: String,
-    /// Listen port; 0 asks the OS for a free one (shown in the panel).
+    /// Listen port; 0 asks the OS for a free one (shown in the panel). The
+    /// default is the one boardlab's nyaterm docs and page suggest.
     #[serde(default = "default_serial_bridge_port")]
     pub port: u16,
     /// Bearer token every request must carry. Empty: no authentication (only
@@ -476,19 +477,41 @@ pub struct SerialBridgeSettings {
     /// The machine's title, as `GET /v1/hosts` reports it.
     #[serde(default = "default_serial_bridge_host_title")]
     pub host_title: String,
+    /// The bridge's display name, as boardlab lists the machine (`GET /v1/hosts`).
+    /// Set from the machine's name when empty, so a lab lists `BENCH-PC`, not
+    /// every nyaterm as `nyaterm`. A remote rename through `PUT /v1/aliases` with
+    /// the key `@host` changes this too (a boardlab lab's name becomes the title).
+    #[serde(default = "default_serial_bridge_host_title_from_machine")]
+    pub host_name: String,
     /// Port ids as a person renamed them (`/dev/ttyUSB0` → `bench-a`).
     #[serde(default)]
     pub aliases: std::collections::BTreeMap<String, String>,
+    /// Bring a serial tab back by itself after its device went away (unplugged,
+    /// re-enumerated to another name): find the same USB device again and reopen
+    /// it, with no dialog. On by default — a bench board is expected to stay.
+    #[serde(default = "default_serial_reconnect")]
+    pub auto_reconnect: bool,
+}
+
+fn default_serial_reconnect() -> bool {
+    true
 }
 
 fn default_serial_bridge_addr() -> String {
     "127.0.0.1".to_string()
 }
+/// The bridge's listen port when nobody chose one: the port the boardlab module's
+/// documentation tells a person to reach (`http://<host>:57223`), so a fresh install
+/// is reachable without a trip to the panel.
+pub const DEFAULT_SERIAL_BRIDGE_PORT: u16 = 57_223;
 fn default_serial_bridge_port() -> u16 {
-    0
+    DEFAULT_SERIAL_BRIDGE_PORT
 }
 fn default_serial_bridge_host_title() -> String {
     "nyaterm".to_string()
+}
+fn default_serial_bridge_host_title_from_machine() -> String {
+    String::new()
 }
 
 impl Default for SerialBridgeSettings {
@@ -499,7 +522,9 @@ impl Default for SerialBridgeSettings {
             port: default_serial_bridge_port(),
             token: String::new(),
             host_title: default_serial_bridge_host_title(),
+            host_name: default_serial_bridge_host_title_from_machine(),
             aliases: Default::default(),
+            auto_reconnect: default_serial_reconnect(),
         }
     }
 }
@@ -1134,6 +1159,10 @@ fn default_activity_right_bottom() -> Vec<String> {
     vec![
         "quickCmdBar".to_string(),
         "serialSend".to_string(),
+        // The Serial Ports panel: the one place that shares ports with boardlab,
+        // names them and opens them all. A bench board lives here, so a fresh
+        // install shows it rather than hiding it behind the menu.
+        "serialPorts".to_string(),
         "recording".to_string(),
         "lock".to_string(),
     ]

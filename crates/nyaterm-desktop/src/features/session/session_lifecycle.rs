@@ -332,6 +332,9 @@ impl NyaTermApp {
         cx: &mut Context<Self>,
     ) {
         self.stop_scripts_for_session(&session_id, cx);
+        // A person disconnecting the tab means "stay down": no background probe
+        // may bring it back behind their back.
+        self.cancel_serial_reconnect(&session_id);
         if self.session.session_is_busy(&session_id) {
             self.shell
                 .set_status("session action already in progress".to_string());
@@ -475,6 +478,8 @@ impl NyaTermApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A person acting on the tab takes over: no background probe may race it.
+        self.cancel_serial_reconnect(&session_id);
         if self.terminal_local_mode_session() == Some(session_id.as_str()) {
             self.exit_terminal_local_mode(cx);
         }

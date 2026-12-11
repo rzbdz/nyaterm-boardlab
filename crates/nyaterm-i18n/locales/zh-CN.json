@@ -5967,6 +5967,13 @@
     "noPorts": "没有找到串口",
     "presenceTyping": "%{who} 正在这个串口上输入，你的输入会和对方交错",
     "presenceWatching": "%{who} 正在看这个串口",
-    "profile": "默认"
+    "profile": "默认",
+    "autoReconnect": "串口掉了自动重连",
+    "autoReconnectHint": "串口拔掉或换了名字后，按 USB 设备身份自动找回，用原来的波特率重开，不弹窗",
+    "updateAvailable": "有新版本 %{version}",
+    "updateApply": "立即更新",
+    "updateCheck": "检查更新",
+    "updateChecking": "检查中…",
+    "updateUpToDate": "已是最新"
   }
 }

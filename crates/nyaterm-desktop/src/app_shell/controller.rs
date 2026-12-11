@@ -109,6 +109,8 @@ pub struct DesktopController {
     runtime: AppRuntime,
     startup: AppShellStartup,
     session_hub: gpui::Entity<SessionHub>,
+    /// The process's one serial hub and bridge, every window's tabs on it.
+    serial_shared: crate::features::serial::SerialShared,
     device_windows: DeviceWindowManifest,
     windows: HashMap<WorkspaceId, WorkspaceWindow>,
     pending_tab_moves: HashMap<WorkspaceId, MoveTabTreeRequest>,
@@ -148,6 +150,11 @@ impl DesktopController {
         self.session_hub.read(cx).android_devices()
     }
 
+    /// The process's one serial hub and bridge, which every window's app joins.
+    pub(in crate::app_shell) fn serial_shared(&self) -> crate::features::serial::SerialShared {
+        self.serial_shared.clone()
+    }
+
     pub fn new(runtime: AppRuntime, mut startup: AppShellStartup, cx: &mut Context<Self>) -> Self {
         let device_windows = startup.device_windows.clone();
         let pending_bootstrap = startup.take_pending_bootstrap();
@@ -165,6 +172,7 @@ impl DesktopController {
                 .new(|cx| crate::features::plugins::PluginProcess::new(runtime.clone(), cx)),
             runtime,
             session_hub: cx.new(|_| SessionHub::new()),
+            serial_shared: crate::features::serial::SerialShared::new(),
             most_recent_workspace_id: startup
                 .device_windows
                 .most_recent_workspace_id

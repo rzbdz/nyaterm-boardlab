@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch or commit to build
+        description: Branch, tag or commit to build
         required: true
-        default: feat/serial-bridge
+        default: main
 
 permissions:
   contents: read
@@ -64,6 +64,9 @@ jobs:
           python scripts/release/verify_native_package.py
           --target "${TARGET}" --version "${VERSION}"
           --artifact-version "${ARTIFACT_VERSION}" --dist dist
+      - name: Say what was built
+        shell: bash
+        run: echo "source ${GITHUB_SHA}"
       - uses: actions/upload-artifact@v4
         with:
           name: NyaTerm-windows_x64-branch

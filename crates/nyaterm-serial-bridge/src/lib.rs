@@ -87,6 +87,9 @@ pub struct BridgeBind {
     /// Port ids as a person renamed them (`COM3` → `bench-a`), for display and
     /// board binding; the hardware name stays the id.
     pub aliases: HashMap<String, String>,
+    /// Where this program writes its own diagnostics log, so `/v1/debug/log`
+    /// can hand it back without the remote side knowing the machine's layout.
+    pub log_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for BridgeBind {
@@ -97,6 +100,7 @@ impl Default for BridgeBind {
             token: String::new(),
             host_title: "nyaterm".to_string(),
             aliases: HashMap::new(),
+            log_dir: None,
         }
     }
 }
@@ -115,6 +119,7 @@ pub struct SerialBridge {
     presence: Arc<PresenceBook>,
     stopped: Arc<AtomicBool>,
     bind: Arc<Mutex<BridgeBind>>,
+    alias_requests: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl SerialBridge {
@@ -134,6 +139,17 @@ impl SerialBridge {
     /// The presence book, shared so a host can keep reading it after a restart.
     pub fn presence_handle(&self) -> Arc<PresenceBook> {
         Arc::clone(&self.presence)
+    }
+
+    /// Renames remote clients asked for since the last call, as
+    /// `(port id or "@host", new name)`. The desktop owns the settings; it
+    /// drains this and saves them.
+    pub fn take_alias_requests(&self) -> Vec<(String, String)> {
+        let mut requests = self
+            .alias_requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *requests)
     }
 
     /// Update the token/aliases of a running bridge without rebinding.
@@ -171,11 +187,13 @@ pub async fn start(hub: SerialHub, bind: BridgeBind) -> std::io::Result<SerialBr
     let stopped = Arc::new(AtomicBool::new(false));
     let bind_slot = Arc::new(Mutex::new(bind));
 
+    let alias_requests = Arc::new(Mutex::new(Vec::new()));
     let service = Service {
         hub,
         bind: Arc::clone(&bind_slot),
         presence: Arc::clone(&presence),
         endpoint: endpoint.clone(),
+        alias_requests: Arc::clone(&alias_requests),
     };
     let accept_cancel = cancel.clone();
     let accept_stopped = Arc::clone(&stopped);
@@ -209,6 +227,7 @@ pub async fn start(hub: SerialHub, bind: BridgeBind) -> std::io::Result<SerialBr
         presence,
         stopped,
         bind: bind_slot,
+        alias_requests,
     })
 }
 
@@ -218,6 +237,7 @@ struct Service {
     bind: Arc<Mutex<BridgeBind>>,
     presence: Arc<PresenceBook>,
     endpoint: BridgeEndpoint,
+    alias_requests: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Service {
@@ -238,12 +258,18 @@ impl Service {
     async fn route(&self, request: Request<Incoming>) -> Result<Response<Body>, Failure> {
         let bind = self.bind();
         if !bind.token.is_empty() {
+            // `PUT /v1/aliases` is the one write a lab makes without the bearer
+            // token: it is a display name, it writes nothing to disk by itself,
+            // and boardlab's lab settings do not carry the bridge's token for it.
+            // The listening address is the trust boundary, as with console reads.
+            let alias_put =
+                request.method() == Method::PUT && request.uri().path() == "/v1/aliases";
             let header = request
                 .headers()
                 .get(AUTHORIZATION)
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or_default();
-            if header != format!("Bearer {}", bind.token) {
+            if !alias_put && header != format!("Bearer {}", bind.token) {
                 return Err(Failure::status(StatusCode::UNAUTHORIZED, "token 不对"));
             }
         }
@@ -264,6 +290,9 @@ impl Service {
                     .await
             }
             (&Method::POST, ["v1", "ports", port, "input"]) => self.input(request, port).await,
+            (&Method::PUT, ["v1", "aliases"]) => self.set_aliases(request).await,
+            (&Method::GET, ["v1", "debug"]) => Ok(self.debug(&bind)),
+            (&Method::GET, ["v1", "debug", "log"]) => self.debug_log(&bind, &query),
             (&Method::PUT, ["v1", "ports", port, "presence"]) => self.announce(request, port).await,
             (&Method::GET, ["v1", "ports", port, "presence"]) => Ok(self.presence_of(port)),
             (&Method::DELETE, ["v1", "ports", port, "presence"]) => {
@@ -280,6 +309,134 @@ impl Service {
         }
     }
 
+    /// `PUT /v1/aliases` with `{ "<port id>": "<name>", … }`: a remote side names
+    /// this machine (`"@host"`) or one of its ports (boardlab's slot name), applied
+    /// to the running bind and queued for the desktop, which saves the settings.
+    /// It never renames a boardlab board.
+    async fn set_aliases(&self, request: Request<Incoming>) -> Result<Response<Body>, Failure> {
+        let body = request
+            .into_body()
+            .collect()
+            .await
+            .map_err(|error| Failure::status(StatusCode::BAD_REQUEST, error.to_string()))?
+            .to_bytes();
+        let wanted: HashMap<String, String> = serde_json::from_slice(&body)
+            .map_err(|error| Failure::status(StatusCode::BAD_REQUEST, format!("别名不是 {{串口: 名字}}：{error}")))?;
+        let mut applied = HashMap::new();
+        for (port, name) in wanted {
+            let port = port.trim().to_string();
+            let name = name.trim().to_string();
+            if port.is_empty() || name.is_empty() {
+                continue;
+            }
+            if port == "@host" {
+                // A lab's name for this machine: the title `GET /v1/hosts` (and
+                // so boardlab's page) shows.
+                if let Ok(mut bind) = self.bind.lock() {
+                    bind.host_title = name.clone();
+                }
+            } else if let Ok(mut bind) = self.bind.lock() {
+                bind.aliases.insert(port.clone(), name.clone());
+            }
+            applied.insert(port.clone(), name.clone());
+            if let Ok(mut requests) = self.alias_requests.lock() {
+                requests.push((port, name));
+            }
+        }
+        Ok(json(StatusCode::OK, &serde_json::json!({ "aliases": applied })))
+    }
+
+    /// `GET /v1/debug`: what the bridge is, what the hub holds, who is remote.
+    /// Deliberately JSON a person can paste: this is the surface a remote
+    /// engineer debugs a Windows machine with, where no shell is available.
+    fn debug(&self, bind: &BridgeBind) -> Response<Body> {
+        let ports: Vec<serde_json::Value> = self
+            .hub
+            .states()
+            .into_iter()
+            .map(|state| {
+                serde_json::json!({
+                    "port": state.port_name,
+                    "alias": bind.aliases.get(&state.port_name),
+                    "open": state.open,
+                    "baud": state.baud_rate,
+                    "subscribers": state.subscribers,
+                    "note": state.note,
+                    "detail": state.detail,
+                })
+            })
+            .collect();
+        let presence: HashMap<String, Vec<PresenceEntry>> = self
+            .presence
+            .live()
+            .into_iter()
+            .map(|(port, entries)| (port, entries.into_iter().map(|mut entry| { entry.seen = None; entry }).collect()))
+            .collect();
+        json(
+            StatusCode::OK,
+            &serde_json::json!({
+                "service": "nyaterm-serial-bridge",
+                "version": env!("CARGO_PKG_VERSION"),
+                "addr": self.endpoint.addr.to_string(),
+                "host_title": self.endpoint.host_title,
+                "token": if bind.token.is_empty() { "none" } else { "set" },
+                "log_dir": bind.log_dir.as_ref().map(|dir| dir.display().to_string()),
+                "ports": ports,
+                "presence": presence,
+            }),
+        )
+    }
+
+    /// `GET /v1/debug/log?lines=N&file=<name>`: the tail of this program's own
+    /// diagnostics log. The newest day's file by default; `file` picks one of
+    /// the names `GET /v1/debug` lists. Remote debugging without a shell.
+    fn debug_log(&self, bind: &BridgeBind, query: &str) -> Result<Response<Body>, Failure> {
+        let Some(dir) = bind.log_dir.as_ref() else {
+            return Err(Failure::status(StatusCode::NOT_FOUND, "这个程序没有配置日志目录"));
+        };
+        let mut lines = 400usize;
+        let mut wanted_file: Option<String> = None;
+        for pair in query.split('&') {
+            if let Some(value) = pair.strip_prefix("lines=") {
+                lines = value.parse::<usize>().unwrap_or(lines).clamp(1, 5000);
+            } else if let Some(value) = pair.strip_prefix("file=") {
+                let name = percent_decode(value);
+                if !name.is_empty() && !name.contains(['/', '\\']) {
+                    wanted_file = Some(name);
+                }
+            }
+        }
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+            .map_err(|error| Failure::status(StatusCode::INTERNAL_SERVER_ERROR, format!("读日志目录失败：{error}")))?
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("jsonl"))
+            .collect();
+        files.sort();
+        let listing: Vec<String> = files
+            .iter()
+            .filter_map(|path| path.file_name().and_then(|name| name.to_str()).map(str::to_string))
+            .collect();
+        let file = match wanted_file {
+            Some(name) => dir.join(name),
+            None => files
+                .last()
+                .cloned()
+                .ok_or_else(|| Failure::status(StatusCode::NOT_FOUND, "日志目录里还没有文件"))?,
+        };
+        let name = file.file_name().and_then(|name| name.to_str()).map(str::to_string);
+        let tail = read_tail(&file, lines, 2 * 1024 * 1024)
+            .map_err(|error| Failure::status(StatusCode::INTERNAL_SERVER_ERROR, format!("读日志失败：{error}")))?;
+        json(
+            StatusCode::OK,
+            &serde_json::json!({
+                "file": name,
+                "files": listing,
+                "lines": tail,
+            }),
+        )
+    }
+
     fn health(&self) -> Response<Body> {
         json(
             StatusCode::OK,
@@ -294,9 +451,16 @@ impl Service {
     }
 
     fn hosts(&self) -> Response<Body> {
+        // The title follows a remote rename; the endpoint's copy is the start.
+        let title = self.bind.lock().map(|bind| bind.host_title.clone()).unwrap_or_default();
+        let title = if title.trim().is_empty() {
+            self.endpoint.host_title.clone()
+        } else {
+            title
+        };
         json(
             StatusCode::OK,
-            &serde_json::json!({ "hosts": [{ "id": "nyaterm", "title": self.endpoint.host_title }] }),
+            &serde_json::json!({ "hosts": [{ "id": "nyaterm", "title": title }] }),
         )
     }
 
@@ -324,6 +488,10 @@ impl Service {
                     _ => "closed",
                 },
                 "usb": info.usb_vid.zip(info.usb_pid).map(|(vid, pid)| format!("{vid:04x}:{pid:04x}")),
+                // A stable identity across re-enumeration: the same adapter keeps its
+                // USB serial number (some boards' bridges report the model there, so
+                // the port name is the last fallback). `id` stays the port name.
+                "uid": device_identity(&info),
                 "detail": info.detail(),
                 "note": state.and_then(|state| state.note.clone()),
                 "subscribers": state.map_or(0, |state| state.subscribers),
@@ -512,6 +680,52 @@ struct InputFrame {
     d: String,
 }
 
+/// What the same USB device is called after it re-enumerates: vendor/product and
+/// USB serial number when the driver gives one, product string next, the port
+/// name last (a device that repeats itself in all of those is matched by nothing
+/// better, and that is still the honest answer). Renaming a port does not change
+/// this; unplugging and replugging does not either.
+fn device_identity(info: &nyaterm_transport::SerialPortInfo) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let (Some(vid), Some(pid)) = (info.usb_vid, info.usb_pid) {
+        parts.push(format!("{vid:04x}:{pid:04x}"));
+    }
+    if let Some(serial) = info.usb_serial.as_deref() {
+        let serial = serial.trim();
+        if !serial.is_empty() {
+            parts.push(serial.to_string());
+        }
+    }
+    if parts.len() < 2 && let Some(product) = info.product.as_deref() {
+        let product = product.trim();
+        if !product.is_empty() {
+            parts.push(product.to_string());
+        }
+    }
+    if parts.is_empty() {
+        return format!("port:{}", info.port_name);
+    }
+    parts.join(":")
+}
+
+/// The last `lines` lines of `file`, reading at most `max_bytes` from its end.
+/// A truncated first line is dropped: it is not a whole record.
+fn read_tail(file: &std::path::Path, lines: usize, max_bytes: u64) -> std::io::Result<Vec<String>> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut handle = std::fs::File::open(file)?;
+    let length = handle.metadata()?.len();
+    let start = length.saturating_sub(max_bytes);
+    handle.seek(SeekFrom::Start(start))?;
+    let mut text = String::new();
+    handle.read_to_string(&mut text)?;
+    let mut collected: Vec<&str> = text.lines().collect();
+    if start > 0 && !collected.is_empty() {
+        collected.remove(0);
+    }
+    let from = collected.len().saturating_sub(lines);
+    Ok(collected[from..].iter().map(|line| line.to_string()).collect())
+}
+
 /// Decode `%XX` escapes in one URL path segment (`/` stays literal for a port id).
 fn percent_decode(segment: &str) -> String {
     let bytes = segment.as_bytes();
@@ -692,6 +906,8 @@ struct HostState {
     endpoint: Option<BridgeEndpoint>,
     error: Option<String>,
     presence: Option<Arc<PresenceBook>>,
+    /// Renames remote clients asked for, drained by the desktop (`BridgeHost::take_alias_requests`).
+    alias_requests: Vec<(String, String)>,
 }
 
 enum Command {
@@ -745,10 +961,23 @@ impl BridgeHost {
                     }
                     let _ = ready_tx.send(Ok(bridge.endpoint().clone()));
                     let mut commands = command_rx;
-                    while let Some(command) = commands.recv().await {
-                        match command {
-                            Command::Update(bind) => bridge.update(bind),
-                            Command::Stop => break,
+                    // Renames arrive on HTTP threads; fold them into the host
+                    // state a poll at a time so the desktop can save them.
+                    let mut alias_tick = tokio::time::interval(std::time::Duration::from_millis(250));
+                    loop {
+                        tokio::select! {
+                            command = commands.recv() => match command {
+                                Some(Command::Update(bind)) => bridge.update(bind),
+                                Some(Command::Stop) | None => break,
+                            },
+                            _ = alias_tick.tick() => {
+                                let requests = bridge.take_alias_requests();
+                                if !requests.is_empty()
+                                    && let Ok(mut state) = shared.state.lock()
+                                {
+                                    state.alias_requests.extend(requests);
+                                }
+                            }
                         }
                     }
                     bridge.stop();
@@ -815,6 +1044,12 @@ impl BridgeHost {
         }
     }
 
+    /// The address the bridge is listening on, when it is: a window joining a
+    /// bridge another window started compares against this.
+    pub fn listen_addr(&self) -> Option<SocketAddr> {
+        self.endpoint().map(|endpoint| endpoint.addr)
+    }
+
     pub fn endpoint(&self) -> Option<BridgeEndpoint> {
         self.shared
             .state
@@ -835,6 +1070,17 @@ impl BridgeHost {
 
     pub fn is_running(&self) -> bool {
         self.endpoint().is_some()
+    }
+
+    /// Renames remote clients asked for since the last call (`PUT /v1/aliases`),
+    /// as `(port id, new name)`; the desktop saves them to its settings.
+    pub fn take_alias_requests(&self) -> Vec<(String, String)> {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut state.alias_requests)
     }
 
     /// The ports someone remote is using now, by port id.

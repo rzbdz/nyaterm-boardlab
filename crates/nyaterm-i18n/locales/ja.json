@@ -5967,6 +5967,13 @@
     "noPorts": "シリアルポートが見つかりません",
     "presenceTyping": "%{who} がこのポートに入力中です。入力が混ざります",
     "presenceWatching": "%{who} がこのポートを閲覧中です",
-    "profile": "既定"
+    "profile": "既定",
+    "autoReconnect": "USB デバイスで再接続",
+    "autoReconnectHint": "シリアルポートが抜かれたり名前が変わっても、USB デバイスを手がかりに同じボーレートで自動的に再接続します（ダイアログなし）",
+    "updateAvailable": "バージョン %{version} があります",
+    "updateApply": "今すぐ更新",
+    "updateCheck": "アップデートを確認",
+    "updateChecking": "確認中…",
+    "updateUpToDate": "最新です"
   }
 }

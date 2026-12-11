@@ -103,6 +103,7 @@ fn streams_output_history_and_input_over_http() {
                 aliases: [(device.clone(), "bench-a".to_string())]
                     .into_iter()
                     .collect(),
+                log_dir: None,
             },
         )
         .expect("bridge starts");

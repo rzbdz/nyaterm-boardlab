@@ -5967,6 +5967,13 @@
     "noPorts": "沒有找到序列埠",
     "presenceTyping": "%{who} 正在這個序列埠上輸入，你的輸入會和對方交錯",
     "presenceWatching": "%{who} 正在看這個序列埠",
-    "profile": "預設"
+    "profile": "預設",
+    "autoReconnect": "序列埠掉了自動重連",
+    "autoReconnectHint": "序列埠拔掉或換了名字後，依 USB 裝置身分自動找回，用原來的波特率重開，不彈窗",
+    "updateAvailable": "有新版本 %{version}",
+    "updateApply": "立即更新",
+    "updateCheck": "檢查更新",
+    "updateChecking": "檢查中…",
+    "updateUpToDate": "已是最新"
   }
 }

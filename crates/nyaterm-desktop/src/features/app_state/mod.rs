@@ -126,6 +126,13 @@ pub struct NyaTermApp {
     /// `features::serial`). The hub is shared with `session`'s manager so a tab and
     /// the bridge read one device.
     pub(in crate::features) serial_bridge: crate::features::serial::SerialBridgeFeatureState,
+    /// Serial tabs whose device went away, waiting to be found again by their USB
+    /// identity (see `features::serial_reconnect`).
+    /// This build's own update channel (fork GitHub releases), shown in the
+    /// serial panel; `None` until the startup check answers.
+    pub(in crate::features) fork_update: Option<crate::features::fork_update::ForkUpdateState>,
+    pub(in crate::features) serial_reconnect_wait:
+        std::collections::HashMap<String, crate::features::serial_reconnect::SerialReconnectWait>,
     pub(in crate::features) activation: super::activation::ActivationFeatureState,
     pub(in crate::features) shell: ShellFeatureState,
     pub(in crate::features) sync_input: SyncInputFeatureState,

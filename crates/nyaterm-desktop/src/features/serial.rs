@@ -2,8 +2,9 @@
 //!
 //! One `SerialHub` owns every serial device it is asked for, so a terminal tab and
 //! the bridge read the **same** port — a person at the window and boardlab remote
-//! see one console. `SerialBridgeFeatureState` owns that hub and the bridge, and is
-//! attached to the session manager so a tab routed through the hub shares it.
+//! see one console. `SerialShared` is that one owner for the whole process (every
+//! window's tabs and the one bridge); `SerialBridgeFeatureState` is one window's
+//! view of it for the panel and the presence display.
 //!
 //! The bridge is a UI-independent service; this module owns its settings, its
 //! lifecycle (start/stop/reconfigure), the port list the panel shows and the
@@ -29,10 +30,57 @@ use crate::models::SessionLaunchConfig;
 /// How often the panel notices a remote holder appear or leave.
 const PRESENCE_POLL: Duration = Duration::from_millis(500);
 
-/// Desktop-side owner of the serial hub and bridge.
-pub(crate) struct SerialBridgeFeatureState {
+/// The machine's own name, so boardlab lists `BENCH-PC` rather than `nyaterm`.
+fn machine_name() -> Option<String> {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .map(|name| name.trim().trim_end_matches('.').to_string())
+        .filter(|name| !name.is_empty())
+}
+
+/// The serial owner of the **whole process**: one `SerialHub` (one handle per
+/// device) and one bridge, shared by every workspace window. A process may open
+/// several windows, and each was building its own hub before this was shared:
+/// a tab in window A then held the device and window B's bridge could not open
+/// it a second time (Windows answers `拒绝访问`). One holder fixes that by
+/// construction — every window, every tab and the bridge go through it.
+#[derive(Clone)]
+pub(crate) struct SerialShared {
     hub: SerialHub,
-    host: BridgeHost,
+    host: Arc<BridgeHost>,
+}
+
+impl SerialShared {
+    pub(crate) fn new() -> Self {
+        Self {
+            hub: SerialHub::default(),
+            host: Arc::new(BridgeHost::new()),
+        }
+    }
+
+    /// The hub every serial session of the process should share.
+    pub(crate) fn hub(&self) -> SerialHub {
+        self.hub.clone()
+    }
+
+    /// Route a session manager's serial sessions through the hub, so a tab and
+    /// the bridge read one device.
+    pub(crate) fn attach(&self, manager: &Arc<SessionManager>) {
+        manager.set_serial_hub(Some(self.hub()));
+    }
+}
+
+impl Default for SerialShared {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Desktop-side view of the shared owner for one window: the panel, the port
+/// list and the presence display. The hub and bridge are process-wide.
+pub(crate) struct SerialBridgeFeatureState {
+    shared: SerialShared,
     /// The settings the running bridge was started with, to skip a no-op reconcile.
     running: Option<SerialBridgeSettings>,
     /// The last reconcile error, for the panel to show.
@@ -43,30 +91,38 @@ pub(crate) struct SerialBridgeFeatureState {
     /// When the panel last asked the machine for its ports; enumeration opens
     /// device handles, so a render must not trigger one per frame.
     ports_refreshed_at: Option<Instant>,
+    /// **Open all** was pressed while the port list was still being read; open
+    /// them as soon as the list arrives (the first click works even on a cold
+    /// start, which is the whole point of a one-click button).
+    open_all_pending: bool,
 }
 
 impl SerialBridgeFeatureState {
     pub(crate) fn new() -> Self {
+        Self::with_shared(SerialShared::new())
+    }
+
+    pub(crate) fn with_shared(shared: SerialShared) -> Self {
         Self {
-            hub: SerialHub::default(),
-            host: BridgeHost::new(),
+            shared,
             running: None,
             error: None,
             presence: std::collections::HashMap::new(),
             pump: None,
             ports_refreshed_at: None,
+            open_all_pending: false,
         }
     }
 
-    /// The hub every serial session on this machine should share.
+    /// The hub every serial session on this machine shares.
     pub(crate) fn hub(&self) -> SerialHub {
-        self.hub.clone()
+        self.shared.hub()
     }
 
     /// Route this manager's serial sessions through the hub, so a tab and the
     /// bridge read one device.
     pub(crate) fn attach(&self, manager: &Arc<SessionManager>) {
-        manager.set_serial_hub(Some(self.hub()));
+        self.shared.attach(manager);
     }
 
     /// Whether a panel render should enumerate the machine's ports now: at most
@@ -81,7 +137,7 @@ impl SerialBridgeFeatureState {
         due
     }
 
-    fn bind_for(settings: &SerialBridgeSettings) -> Result<BridgeBind, String> {
+    fn bind_for(settings: &SerialBridgeSettings, log_dir: Option<std::path::PathBuf>) -> Result<BridgeBind, String> {
         let addr = settings
             .addr
             .parse()
@@ -90,52 +146,69 @@ impl SerialBridgeFeatureState {
             addr,
             port: settings.port,
             token: settings.token.clone(),
-            host_title: settings.host_title.clone(),
+            // A name a remote side set (`PUT /v1/aliases` key `@host`) wins; else
+            // the machine's own name; else the product name.
+            host_title: if !settings.host_name.trim().is_empty() {
+                settings.host_name.trim().to_string()
+            } else {
+                machine_name().unwrap_or_else(|| settings.host_title.clone())
+            },
             aliases: settings
                 .aliases
                 .iter()
                 .map(|(port, name)| (port.clone(), name.clone()))
                 .collect(),
+            log_dir,
         })
     }
 
     /// Start, stop or reconfigure the bridge to match `settings` (idempotent).
     ///
     /// A change to the token or a port's name reaches a running bridge in place;
-    /// only a different listen address rebinds it.
-    pub(crate) fn reconcile(&mut self, settings: &SerialBridgeSettings) {
-        if self.running.as_ref() == Some(settings) && (self.host.is_running() || !settings.enabled)
+    /// only a different listen address rebinds it. `host_name` is left out of
+    /// the equality: the bridge reads its title from the live bind, and which
+    /// window's settings summary applied a remote rename is a startup race.
+    pub(crate) fn reconcile(
+        &mut self,
+        settings: &SerialBridgeSettings,
+        log_dir: Option<std::path::PathBuf>,
+    ) {
+        if self.running.as_ref() == Some(settings) && (self.shared.host.is_running() || !settings.enabled)
         {
             return;
         }
-        let bind = match Self::bind_for(settings) {
+        let bind = match Self::bind_for(settings, log_dir) {
             Ok(bind) => bind,
             Err(error) => {
-                self.host.stop();
+                self.shared.host.stop();
                 self.running = Some(settings.clone());
                 self.error = Some(error);
                 return;
             }
         };
         if !settings.enabled {
-            self.host.stop();
+            self.shared.host.stop();
             self.running = Some(settings.clone());
             self.error = None;
             return;
         }
-        let listening = self.host.is_running()
-            && self.running.as_ref().is_some_and(|running| {
-                running.addr == settings.addr && running.port == settings.port
-            });
+        // A second window joins a bridge another window already started: compare
+        // against the live listen address, not this window's memory, so a shared
+        // bridge on the same address is reconfigured, never stopped and rebound.
+        let wanted_addr = settings.addr.parse::<std::net::IpAddr>().ok();
+        let listening = self.shared.host.listen_addr().is_some_and(|addr| {
+            addr.port() == settings.port
+                && wanted_addr.is_none_or(|wanted| wanted == addr.ip())
+        });
         if listening {
-            self.host.update(bind);
+            self.shared.host.update(bind);
             self.running = Some(settings.clone());
             self.error = None;
             return;
         }
-        self.host.stop();
+        self.shared.host.stop();
         self.running = Some(settings.clone());
-        match self.host.start(self.hub.clone(), bind) {
+        match self.shared.host.start(self.shared.hub(), bind) {
             Ok(_) => self.error = None,
             Err(error) => self.error = Some(error),
         }
@@ -143,22 +216,34 @@ impl SerialBridgeFeatureState {
 
     /// Where the bridge is listening, when it is.
     pub(crate) fn endpoint(&self) -> Option<String> {
-        self.host
+        self.shared.host
             .endpoint()
             .map(|endpoint| format!("http://{}", endpoint.addr))
     }
 
     pub(crate) fn is_running(&self) -> bool {
-        self.host.is_running()
+        self.shared.host.is_running()
     }
 
     pub(crate) fn error(&self) -> Option<String> {
-        self.error.clone().or_else(|| self.host.error())
+        self.error.clone().or_else(|| self.shared.host.error())
     }
 
     /// The ports someone remote is using now, by port id — shown on a serial tab.
     pub(crate) fn presence(&self) -> std::collections::HashMap<String, Vec<PresenceEntry>> {
-        self.host.presence()
+        self.shared.host.presence()
+    }
+
+    /// Renames remote clients asked for (`PUT /v1/aliases`), drained by the
+    /// desktop, which owns and saves the settings.
+    pub(crate) fn take_alias_requests(&self) -> Vec<(String, String)> {
+        self.shared.host.take_alias_requests()
+    }
+
+    /// The remote holders of one port, for the hint a serial tab shows. Same
+    /// snapshot the panel reads; empty when anything else is stale.
+    pub(in crate::features) fn presence_for(&self, port: &str) -> Vec<PresenceEntry> {
+        self.presence.get(port).cloned().unwrap_or_default()
     }
 
     /// The last presence read (refreshed by the panel pump).
@@ -170,7 +255,7 @@ impl SerialBridgeFeatureState {
 
     /// The hub's view of the ports it has opened or tried (`GET /v1/ports` shape).
     pub(crate) fn ports(&self) -> Vec<nyaterm_transport::serial_hub::SerialHubPortState> {
-        self.hub.states()
+        self.shared.hub.states()
     }
 
     fn set_presence(
@@ -198,13 +283,24 @@ impl NyaTermApp {
         cx: &mut Context<Self>,
     ) {
         let settings = self.settings.summary().serial_bridge.clone();
-        self.serial_bridge.reconcile(&settings);
+        let log_dir = Some(self.runtime.log_dir().to_path_buf());
+        self.serial_bridge.reconcile(&settings, log_dir);
         cx.notify();
     }
 
-    /// Poll the bridge's presence while the serial panel is open, so a remote
-    /// holder appears (and disappears) without a repaint of the whole window.
+    /// Poll the bridge's presence (and apply remote renames) from the first
+    /// window on, so a serial tab shows a remote holder even before the panel was
+    /// ever opened. One pump per window; the bridge's answers are shared.
     pub(in crate::features) fn ensure_serial_presence_pump(&mut self, cx: &mut Context<Self>) {
+        self.ensure_serial_presence_pump_running(cx);
+    }
+
+    /// Start the presence pump once for the whole process, so a serial tab shows
+    /// who is remote even while the panel has never been opened.
+    pub(in crate::features) fn ensure_serial_presence_pump_running(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
         if self.serial_bridge.pump.is_some() {
             return;
         }
@@ -214,7 +310,25 @@ impl NyaTermApp {
                 let finished = this
                     .update(cx, |this, cx| {
                         let presence = this.serial_bridge.presence();
-                        if this.serial_bridge.set_presence(presence) {
+                        let mut changed = this.serial_bridge.set_presence(presence);
+                        // Renames a remote side asked for (`PUT /v1/aliases`, e.g.
+                        // boardlab renaming a board): the desktop owns the setting,
+                        // so apply and save them here. The bridge has already
+                        // applied them to its running bind.
+                        let requests = this.serial_bridge.take_alias_requests();
+                        if !requests.is_empty() {
+                            for (port, name) in requests {
+                                if port == "@host" {
+                                    this.settings.set_serial_bridge_host_name(&name);
+                                } else {
+                                    this.settings.set_serial_alias(&port, &name);
+                                }
+                            }
+                            this.save_terminal_settings(cx);
+                            this.reconcile_serial_bridge_after_shared_settings(cx);
+                            changed = true;
+                        }
+                        if changed {
                             cx.notify();
                         }
                     })
@@ -237,7 +351,7 @@ impl NyaTermApp {
     /// The line a serial tab shows when someone remote holds its port.
     pub(in crate::features) fn serial_presence_hint(&self, session_id: &str) -> Option<String> {
         let port = self.serial_session_port(session_id)?;
-        let entries = self.serial_bridge.presence_snapshot().get(&port)?;
+        let entries = self.serial_bridge.presence_for(&port);
         if entries.is_empty() {
             return None;
         }
@@ -301,13 +415,22 @@ impl NyaTermApp {
     /// Open every serial port of this machine that no tab holds, with the
     /// default profile.
     pub(in crate::features) fn open_all_serial_ports(&mut self, cx: &mut Context<Self>) {
-        self.request_connection_serial_ports_refresh(cx);
         let ports = self
             .connection_state
             .serial_ports()
             .iter()
             .map(|info| info.port_name.clone())
             .collect::<Vec<_>>();
+        if ports.is_empty() || self.connection_state.serial_ports_loading() {
+            // A cold start has not listed the ports yet: ask, and open them the
+            // moment the list lands (see `finish_open_all_serial_ports`).
+            self.serial_bridge.open_all_pending = true;
+            self.request_connection_serial_ports_refresh(cx);
+            self.shell
+                .set_status(t!("serialPanel.openedCount", count = 0).to_string());
+            cx.notify();
+            return;
+        }
         let mut opened = 0;
         for port in ports {
             if self.serial_port_in_use(&port) {
@@ -319,6 +442,15 @@ impl NyaTermApp {
         self.shell
             .set_status(t!("serialPanel.openedCount", count = opened).to_string());
         cx.notify();
+    }
+
+    /// The port list arrived: finish a **Open all** pressed before it did.
+    pub(in crate::features) fn finish_open_all_serial_ports(&mut self, cx: &mut Context<Self>) {
+        if !self.serial_bridge.open_all_pending || self.connection_state.serial_ports_loading() {
+            return;
+        }
+        self.serial_bridge.open_all_pending = false;
+        self.open_all_serial_ports(cx);
     }
 
     /// A name typed for one port: the bridge publishes it and the next tab of
@@ -429,6 +561,56 @@ impl NyaTermApp {
         self.settings.set_serial_bridge_enabled(enabled);
         self.save_terminal_settings(cx);
         self.reconcile_serial_bridge_after_shared_settings(cx);
+    }
+
+    pub(in crate::features) fn toggle_serial_auto_reconnect(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.settings.summary().serial_bridge.auto_reconnect;
+        self.settings.set_serial_bridge_auto_reconnect(enabled);
+        self.save_terminal_settings(cx);
+        self.reconcile_serial_bridge_after_shared_settings(cx);
+    }
+
+    /// The update row of the serial panel: this fork's own channel, when the
+    /// startup check found something (nothing to say when it is up to date).
+    fn fork_update_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::features::fork_update::ForkUpdateState;
+        let Some(state) = self.fork_update.clone() else {
+            return div().into_any_element();
+        };
+        let palette = self.theme_palette();
+        match state {
+            ForkUpdateState::Available(release) => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .text_color(rgb(palette.warning))
+                .child(t!("serialPanel.updateAvailable", version = release.version).to_string())
+                .child(
+                    NyaButton::new("serial-fork-update", t!("serialPanel.updateApply").to_string())
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.apply_fork_update(cx))),
+                )
+                .into_any_element(),
+            ForkUpdateState::Downloading(release) => div()
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child(format!(
+                    "{} {}…",
+                    t!("serialPanel.updateAvailable", version = release.version),
+                    t!("serialPanel.updateChecking")
+                ))
+                .into_any_element(),
+            ForkUpdateState::Ready(release) => div()
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child(format!("{} · {}", release.version, t!("serialPanel.updateUpToDate")))
+                .into_any_element(),
+            // Quiet on purpose: an up-to-date or unreachable check is not news.
+            ForkUpdateState::UpToDate | ForkUpdateState::Unavailable(_) => {
+                div().into_any_element()
+            }
+        }
     }
 
     /// The serial panel: the bridge's state above, every port of the machine
@@ -718,6 +900,27 @@ impl NyaTermApp {
                             .items_center()
                             .gap_2()
                             .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(palette.text_muted))
+                                    .child(t!("serialPanel.autoReconnect").to_string()),
+                            )
+                            .child(
+                                NyaSwitch::new("serial-auto-reconnect")
+                                    .checked(settings.auto_reconnect)
+                                    .tooltip(t!("serialPanel.autoReconnectHint").to_string())
+                                    .on_click(cx.listener(|this, _: &bool, _, cx| {
+                                        this.toggle_serial_auto_reconnect(cx);
+                                    })),
+                            ),
+                    )
+                    .child(self.fork_update_row(cx))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
                                 NyaButton::new("serial-open-all", open_all_label)
                                     .small()
                                     .on_click(cx.listener(|this, _, _window, cx| {
@@ -806,6 +1009,10 @@ mod tests {
         }
     }
 
+    fn bridge_log_dir(root: &Path) -> Option<std::path::PathBuf> {
+        Some(root.join("logs"))
+    }
+
     fn app(cx: &mut TestAppContext, root: &Path) -> gpui::Entity<NyaTermApp> {
         let runtime = AppRuntime::from_parts_for_test(
             RuntimeMode::Portable,
@@ -853,13 +1060,13 @@ mod tests {
         let app = app(&mut cx, root.path());
         cx.update_entity(&app, |app, cx| {
             let mut settings = bridge_settings();
-            app.serial_bridge.reconcile(&settings);
+            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
             let endpoint = app.serial_bridge.endpoint().expect("bridge listens");
             assert!(app.serial_bridge.is_running());
 
             // A new token reaches the running bridge in place, not a rebind.
             settings.token = "token-b".to_string();
-            app.serial_bridge.reconcile(&settings);
+            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
             assert_eq!(
                 app.serial_bridge.endpoint().as_deref(),
                 Some(endpoint.as_str())
@@ -867,12 +1074,12 @@ mod tests {
 
             // A changed port rebinds.
             settings.port = 0;
-            app.serial_bridge.reconcile(&settings);
+            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
             assert!(app.serial_bridge.is_running());
 
             // Disabled stops it.
             settings.enabled = false;
-            app.serial_bridge.reconcile(&settings);
+            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
             assert!(!app.serial_bridge.is_running());
             assert_eq!(app.serial_bridge.endpoint(), None);
             let _ = cx;

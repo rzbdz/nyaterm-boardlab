@@ -5967,6 +5967,13 @@
     "noPorts": "Nenhuma porta serial encontrada",
     "presenceTyping": "%{who} está digitando nesta porta; sua entrada vai se intercalar",
     "presenceWatching": "%{who} está observando esta porta",
-    "profile": "Padrão"
+    "profile": "Padrão",
+    "autoReconnect": "Reconectar pelo dispositivo USB",
+    "autoReconnectHint": "Uma aba serial cujo dispositivo foi desconectado ou renomeado volta sozinha, no mesmo baud, sem diálogo",
+    "updateAvailable": "Versão %{version} disponível",
+    "updateApply": "Atualizar agora",
+    "updateCheck": "Verificar atualizações",
+    "updateChecking": "Verificando…",
+    "updateUpToDate": "Atualizado"
   }
 }

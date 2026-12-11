@@ -5967,6 +5967,13 @@
     "noPorts": "No serial ports found",
     "presenceTyping": "%{who} is typing on this port; your input will interleave",
     "presenceWatching": "%{who} is watching this port",
-    "profile": "Default"
+    "profile": "Default",
+    "autoReconnect": "Reconnect by USB device",
+    "autoReconnectHint": "A serial tab whose device is unplugged or renamed comes back by itself, at the same baud, with no dialog",
+    "updateAvailable": "Version %{version} is available",
+    "updateApply": "Update now",
+    "updateCheck": "Check for updates",
+    "updateChecking": "Checking…",
+    "updateUpToDate": "Up to date"
   }
 }

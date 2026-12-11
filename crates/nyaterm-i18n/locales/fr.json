@@ -5967,6 +5967,13 @@
     "noPorts": "Aucun port série trouvé",
     "presenceTyping": "%{who} tape sur ce port ; votre saisie s'entrelacera",
     "presenceWatching": "%{who} observe ce port",
-    "profile": "Par défaut"
+    "profile": "Par défaut",
+    "autoReconnect": "Reconnexion par périphérique USB",
+    "autoReconnectHint": "Un onglet série dont le périphérique est débranché ou renommé revient automatiquement, au même débit, sans boîte de dialogue",
+    "updateAvailable": "La version %{version} est disponible",
+    "updateApply": "Mettre à jour",
+    "updateCheck": "Rechercher des mises à jour",
+    "updateChecking": "Recherche…",
+    "updateUpToDate": "À jour"
   }
 }

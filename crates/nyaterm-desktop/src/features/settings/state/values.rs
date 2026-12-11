@@ -359,12 +359,18 @@ impl SettingsFeatureState {
                 .insert(port.to_string(), alias.trim().to_string());
         }
     }
+    pub(in crate::features) fn set_serial_bridge_host_name(&mut self, name: &str) {
+        self.summary.serial_bridge.host_name = name.trim().to_string();
+    }
     pub(in crate::features) fn set_serial_bridge_enabled(&mut self, enabled: bool) {
         self.summary.serial_bridge.enabled = enabled;
     }
     pub(in crate::features) fn set_serial_bridge_listen(&mut self, addr: String, port: u16) {
         self.summary.serial_bridge.addr = addr;
         self.summary.serial_bridge.port = port;
+    }
+    pub(in crate::features) fn set_serial_bridge_auto_reconnect(&mut self, enabled: bool) {
+        self.summary.serial_bridge.auto_reconnect = enabled;
     }
     pub(in crate::features) fn set_serial_bridge_token(&mut self, token: String) {
         self.summary.serial_bridge.token = token;

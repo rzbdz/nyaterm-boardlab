@@ -61,7 +61,7 @@ impl NyaTermApp {
         workspace_init: crate::app_shell::WorkspaceInitSnapshot,
         store_clients: NyaTermStoreClients,
         session_hub: SessionHub,
-        serial_bridge: crate::features::serial::SerialBridgeFeatureState,
+        serial_shared: crate::features::serial::SerialShared,
         cx: &mut Context<Self>,
     ) -> Self {
         let NyaTermProcessEntities {
@@ -72,9 +72,11 @@ impl NyaTermApp {
         } = process_entities;
         let completion_specs_dir = Some(runtime.config_dir().join("completions"));
         let session_manager = session_hub.manager();
-        // One owner of the serial devices, shared by terminal tabs and the bridge.
-        serial_bridge.attach(&session_manager);
-        let serial_bridge = serial_bridge;
+        // One owner of the serial devices for the whole process: every window's
+        // tabs and the one bridge read the same handle (see `features::serial`).
+        serial_shared.attach(&session_manager);
+        let serial_bridge =
+            crate::features::serial::SerialBridgeFeatureState::with_shared(serial_shared);
         let android_devices = session_hub.android_devices();
         let ssh_connections = session_hub.ssh_connections();
         let security_keys = session_hub.security_keys();
@@ -482,6 +484,8 @@ impl NyaTermApp {
             },
             activation: Default::default(),
             serial_bridge,
+            fork_update: None,
+            serial_reconnect_wait: Default::default(),
             session: SessionFeatureState::new(
                 session_manager,
                 security_keys,
@@ -564,8 +568,18 @@ impl NyaTermApp {
         app.ensure_networktools_pump(cx);
         // Share the serial ports at startup when the saved settings ask for it: the
         // first window is drawn from a bridge that is already listening.
-        app.serial_bridge
-            .reconcile(&app.settings.summary().serial_bridge);
+        let bridge_settings = app.settings.summary().serial_bridge.clone();
+        let log_dir = Some(app.runtime.log_dir().to_path_buf());
+        // The bridge starts once for the process; the first window to get here
+        // starts it, a later window's identical settings leave it alone.
+        app.serial_bridge.reconcile(&bridge_settings, log_dir);
+        // Presence: a serial tab shows who is remote even if the panel was never
+        // opened, so the pump runs from the first window on.
+        app.ensure_serial_presence_pump_running(cx);
+        // Serial tabs are brought back after a device goes away by themselves:
+        // ask for the port list once so the automatic reconnect has identities.
+        app.request_connection_serial_ports_refresh(cx);
+        app.start_fork_update_check(cx);
         // The cached settings panel starts on General, even before navigation
         // opens it. Build that tab's input before publishing its first snapshot.
         app.ensure_settings_tab_inputs(crate::models::SettingsTab::General, cx);
@@ -641,7 +655,7 @@ impl NyaTermApp {
             workspace_init,
             NyaTermStoreClients::new(store_ui, store_blocking),
             SessionHub::new(),
-            crate::features::serial::SerialBridgeFeatureState::new(),
+            crate::features::serial::SerialShared::new(),
             cx,
         );
         app._test_config_dir = Some(test_config_dir);
