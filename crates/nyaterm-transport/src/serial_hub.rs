@@ -640,8 +640,10 @@ impl SerialSubscription {
 #[cfg(test)]
 mod fixture_tests {
     use super::{SerialHub, SerialHubEvent};
+    use crate::SerialSessionConfig;
+    use serialport::SerialPort;
     use std::collections::VecDeque;
-    use std::sync::Condvar;
+    use std::sync::{Arc, Condvar, Mutex};
     use std::time::Duration;
 
     /// An in-memory serial device: the test feeds it bytes and reads what the hub
