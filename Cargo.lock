@@ -8155,8 +8155,10 @@ dependencies = [
  "flate2",
  "minisign-verify",
  "nyaterm-core",
+ "serde",
+ "serde_json",
  "tar",
- "windows-sys 0.61.2",
+ "windows-sys",
  "zed-reqwest",
  "zip",
 ]

@@ -59,7 +59,7 @@ impl NyaTermApp {
                         this.fork_update = Some(ForkUpdateState::Available(release));
                         this.notify_background_operation(
                             "fork-update-available",
-                            nyaterm_ui::notification::NyaNotificationKind::Info,
+                            nyaterm_ui::notification::NyaNotificationKind::Success,
                             format!("nyaterm {version} 有新版本：串口面板里可以更新"),
                             cx,
                         );
