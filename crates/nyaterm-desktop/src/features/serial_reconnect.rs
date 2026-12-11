@@ -254,3 +254,53 @@ pub(in crate::features) fn serial_identity(info: &nyaterm_transport::SerialPortI
         parts.join(":")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{serial_identity, serial_identity_is_unique};
+    use nyaterm_transport::{SerialPortInfo, SerialPortTransport};
+
+    fn port(name: &str, vid: u16, pid: u16, serial: Option<&str>, product: Option<&str>) -> SerialPortInfo {
+        SerialPortInfo {
+            port_name: name.to_string(),
+            product: product.map(str::to_string),
+            manufacturer: None,
+            usb_vid: Some(vid),
+            usb_pid: Some(pid),
+            usb_serial: serial.map(str::to_string),
+            transport: SerialPortTransport::Usb,
+        }
+    }
+
+    /// The retry finds the device after a replug that renamed the port: the
+    /// identity is the adapter's (vid:pid:serial), never the port name.
+    #[test]
+    fn a_replug_under_another_name_keeps_the_same_identity() {
+        let before = port("COM5", 0x0403, 0x6001, Some("A50285BI"), Some("FT232R"));
+        let after = port("COM17", 0x0403, 0x6001, Some("A50285BI"), Some("FT232R"));
+        assert_eq!(serial_identity(&before), "0403:6001:A50285BI");
+        assert_eq!(serial_identity(&after), serial_identity(&before));
+        assert!(serial_identity_is_unique(&after));
+    }
+
+    /// Two identical adapters that expose no serial number are not told apart by
+    /// identity alone, so a rename must not be followed across them.
+    #[test]
+    fn identical_adapters_without_a_serial_are_not_unique() {
+        let first = port("COM5", 0x1a86, 0x7523, None, Some("USB Serial"));
+        let second = port("COM17", 0x1a86, 0x7523, None, Some("USB Serial"));
+        assert_eq!(serial_identity(&first), serial_identity(&second));
+        assert!(!serial_identity_is_unique(&first));
+    }
+
+    /// A device the driver cannot identify still has one: its port, so a retry
+    /// under the same name works.
+    #[test]
+    fn an_unidentified_device_falls_back_to_its_port() {
+        let mut info = port("COM9", 0, 0, None, None);
+        info.usb_vid = None;
+        info.usb_pid = None;
+        assert_eq!(serial_identity(&info), "port:COM9");
+        assert!(!serial_identity_is_unique(&info));
+    }
+}
