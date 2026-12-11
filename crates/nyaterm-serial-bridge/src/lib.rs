@@ -427,14 +427,14 @@ impl Service {
         let name = file.file_name().and_then(|name| name.to_str()).map(str::to_string);
         let tail = read_tail(&file, lines, 2 * 1024 * 1024)
             .map_err(|error| Failure::status(StatusCode::INTERNAL_SERVER_ERROR, format!("读日志失败：{error}")))?;
-        json(
+        Ok(json(
             StatusCode::OK,
             &serde_json::json!({
                 "file": name,
                 "files": listing,
                 "lines": tail,
             }),
-        )
+        ))
     }
 
     fn health(&self) -> Response<Body> {

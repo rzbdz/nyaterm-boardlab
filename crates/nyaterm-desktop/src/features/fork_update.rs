@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{AppContext as _, Context};
+use gpui::Context;
 
 use crate::features::NyaTermApp;
 
@@ -67,7 +67,7 @@ impl NyaTermApp {
                     Ok(None) => this.fork_update = Some(ForkUpdateState::UpToDate),
                     Err(error) => {
                         tracing::info!(%error, "fork update check failed");
-                        this.fork_update = Some(ForkUpdateState::Unavailable(error));
+                        this.fork_update = Some(ForkUpdateState::Unavailable);
                     }
                 }
                 cx.notify();
@@ -99,13 +99,22 @@ impl NyaTermApp {
         let staging = staging_dir(&self.runtime);
         self.fork_update = Some(ForkUpdateState::Downloading(release.clone()));
         cx.notify();
-        let ready_release = release.clone();
         // Only the install directory outlives the download, and it is known here.
         let relaunch_dir = install_dir.clone();
         let scheduler = self.blocking_jobs.clone();
         cx.spawn(async move |this, cx| {
             let task = scheduler.submit_task("fork-update-download", move |_| {
-                let archive = nyaterm_updater::github::download(&release, &asset, &staging)?;
+                let archive = nyaterm_updater::github::download(&asset, &staging)?;
+                // A release that ships SHA256SUMS is held to it; one that does
+                // not is installed on its GitHub-asset size alone (the first
+                // releases of the fork carried no checksum file).
+                if let Some(sums) = nyaterm_updater::github::fetch_checksums(&release)? {
+                    if let Some(expected) = nyaterm_updater::github::checksum_for(&sums, &asset.name) {
+                        nyaterm_updater::github::verify_checksum(&archive, &expected)?;
+                    } else {
+                        tracing::warn!(name = %asset.name, "update archive is not listed in the release's SHA256SUMS");
+                    }
+                }
                 nyaterm_updater::github::stage_over(&archive, &install_dir)?;
                 Ok::<_, String>(archive)
             });
@@ -115,14 +124,14 @@ impl NyaTermApp {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(archive) => {
                     let _ = std::fs::remove_file(&archive);
-                    this.fork_update = Some(ForkUpdateState::Ready(ready_release));
+                    this.fork_update = Some(ForkUpdateState::Ready);
                     cx.notify();
                     // Close cleanly, then start the new image; the old one is gone
                     // by the time the new one reads its `.old` files.
                     this.relaunch_into_updated_install(&relaunch_dir, cx);
                 }
                 Err(error) => {
-                    this.fork_update = Some(ForkUpdateState::Unavailable(error.clone()));
+                    this.fork_update = Some(ForkUpdateState::Unavailable);
                     this.shell.set_status(format!("更新失败：{error}"));
                     cx.notify();
                 }
@@ -147,6 +156,10 @@ pub(in crate::features) enum ForkUpdateState {
     UpToDate,
     Available(nyaterm_updater::github::ForkRelease),
     Downloading(nyaterm_updater::github::ForkRelease),
-    Ready(nyaterm_updater::github::ForkRelease),
-    Unavailable(String),
+    /// Staged over the install; the relaunch is already on its way, so the
+    /// panel only ever needs the fact.
+    Ready,
+    /// A failed check is quiet in the panel; the reason is in the log or the
+    /// status line, whichever asked.
+    Unavailable,
 }

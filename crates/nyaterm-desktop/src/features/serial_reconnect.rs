@@ -14,7 +14,7 @@
 
 use std::time::Duration;
 
-use gpui::{AppContext as _, Context};
+use gpui::Context;
 
 use crate::features::session::SerialConnectSelection;
 use crate::features::NyaTermApp;

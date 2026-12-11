@@ -110,12 +110,6 @@ impl SerialBridgeFeatureState {
         }
     }
 
-    /// Route this manager's serial sessions through the hub, so a tab and the
-    /// bridge read one device.
-    pub(crate) fn attach(&self, manager: &Arc<SessionManager>) {
-        self.shared.attach(manager);
-    }
-
     /// Whether a panel render should enumerate the machine's ports now: at most
     /// once every couple of seconds, and never while a read is in flight.
     fn should_refresh_ports(&mut self) -> bool {
@@ -586,13 +580,13 @@ impl NyaTermApp {
                     t!("serialPanel.updateChecking")
                 ))
                 .into_any_element(),
-            ForkUpdateState::Ready(release) => div()
+            ForkUpdateState::Ready => div()
                 .text_xs()
                 .text_color(rgb(palette.text_muted))
-                .child(format!("{} · {}", release.version, t!("serialPanel.updateUpToDate")))
+                .child(t!("serialPanel.updateUpToDate").to_string())
                 .into_any_element(),
             // Quiet on purpose: an up-to-date or unreachable check is not news.
-            ForkUpdateState::UpToDate | ForkUpdateState::Unavailable(_) => {
+            ForkUpdateState::UpToDate | ForkUpdateState::Unavailable => {
                 div().into_any_element()
             }
         }

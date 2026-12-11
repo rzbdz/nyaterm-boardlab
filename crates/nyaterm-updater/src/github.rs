@@ -86,10 +86,10 @@ pub fn platform_asset(release: &ForkRelease) -> Option<&ForkAsset> {
         })
 }
 
-/// Download the platform asset into `dir`, verify its size against the release,
-/// and return the archive path. A `SHA256SUMS`-style asset next to it, when the
-/// release carries one, is checked too.
-pub fn download(release: &ForkRelease, asset: &ForkAsset, dir: &Path) -> Result<PathBuf, String> {
+/// Download the platform asset into `dir`, check it against the size the release
+/// reports, and return the archive path. The release's `SHA256SUMS` is checked
+/// separately by [`verify_checksum`], because it is a second download.
+pub fn download(asset: &ForkAsset, dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir)
         .map_err(|error| format!("建更新目录失败：{error}"))?;
     let archive = dir.join(&asset.name);
@@ -130,6 +130,72 @@ pub fn download(release: &ForkRelease, asset: &ForkAsset, dir: &Path) -> Result<
     Ok(archive)
 }
 
+/// The release's `SHA256SUMS` text, when the release carries that asset.
+/// `Ok(None)` means this release publishes no checksums at all.
+pub fn fetch_checksums(release: &ForkRelease) -> Result<Option<String>, String> {
+    let Some(asset) = release.assets.iter().find(|asset| asset.name == "SHA256SUMS") else {
+        return Ok(None);
+    };
+    let client = reqwest_client()?;
+    let response = client
+        .get(&asset.download_url)
+        .header("User-Agent", user_agent())
+        .send()
+        .map_err(|error| format!("下载 SHA256SUMS 失败：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("下载 SHA256SUMS 返回 {}", response.status()));
+    }
+    let text = response
+        .text()
+        .map_err(|error| format!("读 SHA256SUMS 失败：{error}"))?;
+    Ok(Some(text))
+}
+
+/// The `SHA256SUMS` entry for `name` in a release's checksum file, when the
+/// release carries one. The format is `<64 hex>  <file name>` per line, as the
+/// release scripts write it.
+pub fn checksum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (digest, file) = line.split_once("  ")?;
+        let digest = digest.trim();
+        (file.trim() == name
+            && digest.len() == 64
+            && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| digest.to_ascii_lowercase())
+    })
+}
+
+/// Check a downloaded archive against the digest the release published. A
+/// mismatch means the bytes on disk are not the ones the release names; nothing
+/// should be installed from them.
+pub fn verify_checksum(archive: &Path, expected: &str) -> Result<(), String> {
+    use sha2::Digest as _;
+    let mut file = std::fs::File::open(archive)
+        .map_err(|error| format!("打开下载的更新包失败：{error}"))?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = vec![0u8; 256 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("读下载的更新包失败：{error}"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let actual = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    if actual != expected.to_ascii_lowercase() {
+        return Err(format!(
+            "更新包校验不符：release 说 {expected}，实际 {actual}"
+        ));
+    }
+    Ok(())
+}
+
 /// Extract the program files of the portable zip over `install_dir`, leaving the
 /// user's data directory (the layout's `data` placeholder) alone. Files being
 /// replaced are renamed to `<name>.old` first, because a running `.exe` cannot be
@@ -167,7 +233,7 @@ pub fn stage_over(archive: &Path, install_dir: &Path) -> Result<(), String> {
         if relative.starts_with(&format!("{data_dir}/")) {
             continue;
         }
-        if !allowed.contains(relative) {
+        if !allowed.contains(&relative) {
             continue;
         }
         let target = install_dir.join(relative);
@@ -325,7 +391,7 @@ pub fn release_page() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_newer, parse_release};
+    use super::{checksum_for, is_newer, parse_release, verify_checksum};
 
     #[test]
     fn versions_compare_numerically_and_a_suffix_is_older() {
@@ -352,5 +418,33 @@ mod tests {
         assert_eq!(release.notes.as_deref(), Some("serial bridge"));
         assert_eq!(release.assets.len(), 1);
         assert_eq!(release.assets[0].size, 42);
+    }
+
+    #[test]
+    fn checksum_sums_match_only_the_named_file() {
+        let sums = "\
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  other.zip
+BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB  NyaTerm_2.2.0_windows_x64_portable.zip
+not-a-digest  NyaTerm_2.2.0_windows_x64_portable.zip
+";
+        assert_eq!(
+            checksum_for(sums, "NyaTerm_2.2.0_windows_x64_portable.zip").as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+        assert_eq!(checksum_for(sums, "missing.zip"), None);
+    }
+
+    #[test]
+    fn a_downloaded_archive_must_match_its_digest() {
+        let dir = std::env::temp_dir().join(format!("nyaterm-github-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let archive = dir.join("a.zip");
+        std::fs::write(&archive, b"portable").expect("write");
+        // sha256("portable")
+        let digest = "01e782826ae5182220bd6158f883d01ceb1bce659dc020e7c511f802a9aa7737";
+        verify_checksum(&archive, digest).expect("matching digest");
+        verify_checksum(&archive, &digest.to_ascii_uppercase()).expect("case does not matter");
+        assert!(verify_checksum(&archive, &"0".repeat(64)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

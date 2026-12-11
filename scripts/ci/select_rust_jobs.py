@@ -33,6 +33,7 @@ KNOWN_CRATES = frozenset({
     "nyaterm-plugin-host", "nyaterm-windows-rdp",
     "nyaterm-remote-desktop", "nyaterm-store", "nyaterm-sync", "nyaterm-terminal",
     "nyaterm-terminal-gpui", "nyaterm-terminal-runtime", "nyaterm-transport", "nyaterm-ui",
+    "nyaterm-serial-bridge",
 })
 
 # Include transitive local dependencies, not reverse dependencies. The real tmux
