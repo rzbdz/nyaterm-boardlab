@@ -41,11 +41,18 @@ jobs:
         run: ./scripts/ci/install-nsis.ps1
       - name: Prepare bundled ConPTY
         run: python scripts/release/prepare_conpty.py
+      - name: Resolve the version to build
+        shell: bash
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")
+          echo "version ${version}"
+          echo "NYATERM_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "ARTIFACT_VERSION=${version}" >> "$GITHUB_ENV"
       - name: Package the portable application
         shell: pwsh
         env:
-          NYATERM_ARTIFACT_VERSION: branch
-          NYATERM_VERSION: 2.1.0
+          NYATERM_ARTIFACT_VERSION: ${{ env.ARTIFACT_VERSION }}
+          NYATERM_VERSION: ${{ env.NYATERM_VERSION }}
           TARGET: x86_64-pc-windows-msvc
         run: |
           $linker = (Get-Command link.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -57,8 +64,8 @@ jobs:
       - name: Verify the package
         shell: bash
         env:
-          VERSION: 2.1.0
-          ARTIFACT_VERSION: branch
+          VERSION: ${{ env.NYATERM_VERSION }}
+          ARTIFACT_VERSION: ${{ env.ARTIFACT_VERSION }}
           TARGET: x86_64-pc-windows-msvc
         run: >-
           python scripts/release/verify_native_package.py
@@ -69,7 +76,7 @@ jobs:
         run: echo "source ${GITHUB_SHA}"
       - uses: actions/upload-artifact@v4
         with:
-          name: NyaTerm-windows_x64-branch
+          name: NyaTerm-windows_x64
           path: dist/*
           if-no-files-found: error
           retention-days: 14
