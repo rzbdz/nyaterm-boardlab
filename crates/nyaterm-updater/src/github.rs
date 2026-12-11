@@ -151,11 +151,13 @@ pub fn stage_over(archive: &Path, install_dir: &Path) -> Result<(), String> {
         let name = entry.name().trim_end_matches('/').to_string();
         // The zip has a root folder (`NyaTerm-portable/…`); the installed tree is that
         // folder's contents.
-        let Some(relative) = name
-            .strip_prefix(&format!("{}/", layout.root))
-            .or_else(|| (name == layout.root).then_some(""))
-        else {
-            continue;
+        // `root` is either a folder the zip wraps everything in or the entry the
+        // install directory is itself (the packager's choice); both layouts exist
+        // in the wild.
+        let relative = match name.strip_prefix(&format!("{}/", layout.root)) {
+            Some(rest) => rest.to_string(),
+            None if name == layout.root => String::new(),
+            None => name.clone(),
         };
         if relative.is_empty()
             || relative.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.contains(['\\', ':']))
@@ -306,10 +308,14 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 }
 
 /// Where the portable install of this process lives: the folder of the running
-/// executable when it is a portable build.
+/// executable, when that is really a portable install (it carries the layout's
+/// marker file). An installed build returns `None`, so this channel never writes
+/// into a Program Files install.
 pub fn install_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.to_path_buf())
+    let dir = exe.parent()?.to_path_buf();
+    let layout = nyaterm_core::packaging::portable::windows_portable_layout();
+    dir.join(&layout.marker).exists().then_some(dir)
 }
 
 /// The release page a person can open when an update cannot be applied in place.
