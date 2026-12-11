@@ -167,6 +167,7 @@ impl SerialBridgeFeatureState {
             Err(error) => {
                 self.shared.host.stop();
                 self.running = Some(settings.clone());
+                tracing::warn!(%error, "serial bridge settings are invalid; the bridge is not listening");
                 self.error = Some(error);
                 return;
             }
@@ -175,6 +176,7 @@ impl SerialBridgeFeatureState {
             self.shared.host.stop();
             self.running = Some(settings.clone());
             self.error = None;
+            tracing::info!("serial bridge disabled by settings; the bridge is not listening");
             return;
         }
         // A second window joins a bridge another window already started: compare
@@ -194,8 +196,24 @@ impl SerialBridgeFeatureState {
         self.shared.host.stop();
         self.running = Some(settings.clone());
         match self.shared.host.start(self.shared.hub(), bind) {
-            Ok(_) => self.error = None,
-            Err(error) => self.error = Some(error),
+            Ok(endpoint) => {
+                tracing::info!(addr = %endpoint.addr, "serial bridge is listening");
+                self.error = None;
+            }
+            Err(error) => {
+                // A bind that fails here is the whole reason a remote side cannot
+                // reach this machine at all, so it must be in the program's own log
+                // (`GET /v1/debug/log`), not only in a panel nobody has open. A
+                // common cause on Windows is a port inside a Hyper-V/WinNAT
+                // excluded range, which fails with WSAEACCES.
+                tracing::error!(
+                    %error,
+                    port = settings.port,
+                    addr = %settings.addr,
+                    "serial bridge failed to start; the bridge is not listening"
+                );
+                self.error = Some(error);
+            }
         }
     }
 
