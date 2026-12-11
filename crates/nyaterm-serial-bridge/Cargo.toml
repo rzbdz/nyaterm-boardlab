@@ -27,4 +27,5 @@ tracing.workspace = true
 [dev-dependencies]
 base64.workspace = true
 reqwest = { workspace = true, features = ["json", "stream", "blocking"] }
+serialport.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "rt", "time", "macros", "test-util"] }
