@@ -8158,7 +8158,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tar",
- "windows-sys",
+ "windows-sys 0.61.2",
  "zed-reqwest",
  "zip",
 ]

@@ -130,8 +130,9 @@ impl NyaTermApp {
         let Some(wait) = self.serial_reconnect_wait.get_mut(session_id) else {
             return;
         };
-        // The tab is gone (closed, or it came back and the old id was retired).
-        if !self.session.has_session(session_id) {
+        // The tab is gone (closed) or live again (a reconnect succeeded and the
+        // old id was retired): nothing left to bring back.
+        if !self.session.has_session(session_id) || !self.session.is_disconnected(session_id) {
             self.serial_reconnect_wait.remove(session_id);
             return;
         }
