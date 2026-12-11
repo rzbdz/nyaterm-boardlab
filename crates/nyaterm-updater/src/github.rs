@@ -171,10 +171,11 @@ pub fn stage_over(archive: &Path, install_dir: &Path) -> Result<(), String> {
                 .map_err(|error| format!("建 {} 失败：{error}", parent.display()))?;
         }
         if target.exists() {
-            let backup = target.with_extension(format!(
-                "{}.old",
-                target.extension().and_then(|ext| ext.to_str()).unwrap_or_default()
-            ));
+            // `NyaTerm.exe` → `NyaTerm.exe.old` (with_extension would eat `.exe`).
+            let backup = match target.file_name().and_then(|name| name.to_str()) {
+                Some(name) => target.with_file_name(format!("{name}.old")),
+                None => continue,
+            };
             let _ = std::fs::remove_file(&backup);
             // A running image cannot be replaced, only renamed: that is the whole
             // trick that lets this process install over itself.
