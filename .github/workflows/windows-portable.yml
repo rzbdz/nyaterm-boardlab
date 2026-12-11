@@ -39,6 +39,13 @@ jobs:
       - name: Install NSIS
         shell: pwsh
         run: ./scripts/ci/install-nsis.ps1
+      # A stable artifact version also builds the MSI, which needs the pinned WiX CLI.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install WiX
+        shell: pwsh
+        run: ./scripts/ci/install-wix.ps1
       - name: Prepare bundled ConPTY
         run: python scripts/release/prepare_conpty.py
       - name: Resolve the version to build
