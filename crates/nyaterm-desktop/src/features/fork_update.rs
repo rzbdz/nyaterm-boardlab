@@ -39,15 +39,19 @@ impl NyaTermApp {
             // own channels (deb/rpm/AppImage) and are updated by the system.
             return;
         }
+        let scheduler = self.blocking_jobs.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(8))
                 .await;
-            let result = cx
-                .background_spawn(async move {
-                    nyaterm_updater::github::check(env!("CARGO_PKG_VERSION"))
-                })
-                .await;
+            // A blocking HTTP client belongs on the blocking pool, never on the
+            // async executor: a slow network must not stall other background work.
+            let task = scheduler.submit_task("fork-update-check", |_| {
+                nyaterm_updater::github::check(env!("CARGO_PKG_VERSION"))
+            });
+            let result = crate::features::runtime_jobs::await_blocking_job(task)
+                .await
+                .and_then(|result| result);
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(Some(release)) => {
@@ -98,14 +102,16 @@ impl NyaTermApp {
         let ready_release = release.clone();
         // Only the install directory outlives the download, and it is known here.
         let relaunch_dir = install_dir.clone();
+        let scheduler = self.blocking_jobs.clone();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    let archive = nyaterm_updater::github::download(&release, &asset, &staging)?;
-                    nyaterm_updater::github::stage_over(&archive, &install_dir)?;
-                    Ok::<_, String>(archive)
-                })
-                .await;
+            let task = scheduler.submit_task("fork-update-download", move |_| {
+                let archive = nyaterm_updater::github::download(&release, &asset, &staging)?;
+                nyaterm_updater::github::stage_over(&archive, &install_dir)?;
+                Ok::<_, String>(archive)
+            });
+            let result = crate::features::runtime_jobs::await_blocking_job(task)
+                .await
+                .and_then(|result| result);
             let _ = this.update(cx, |this, cx| match result {
                 Ok(archive) => {
                     let _ = std::fs::remove_file(&archive);

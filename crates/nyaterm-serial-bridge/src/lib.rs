@@ -554,18 +554,17 @@ impl Service {
         // The hub's channel is a std (blocking) channel; a forwarding thread keeps
         // it off the async runtime and ends when the client or the device does.
         let (forward, events) = tokio::sync::mpsc::unbounded_channel::<SerialHubEvent>();
-        std::thread::Builder::new()
-            .name(format!("serial-bridge-{port_name}"))
-            .spawn(move || {
+        nyaterm_core::runtime::worker::spawn(
+            format!("serial-bridge-{port_name}"),
+            move || {
                 while let Ok(event) = receiver.recv() {
                     if forward.send(event).is_err() {
                         break;
                     }
                 }
-            })
-            .map_err(|error| {
-                Failure::status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-            })?;
+            },
+        )
+        .map_err(|error| Failure::status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
 
         let presence = Arc::clone(&self.presence);
         let presence_port = port_name.clone();
