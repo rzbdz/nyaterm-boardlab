@@ -117,6 +117,9 @@ pub fn download(release: &ForkRelease, asset: &ForkAsset, dir: &Path) -> Result<
             .map_err(|error| format!("写 {} 失败：{error}", archive.display()))?;
         written += read as u64;
     }
+    if written == 0 {
+        return Err(format!("{} 下载下来是空的", asset.name));
+    }
     file.flush().ok();
     if asset.size != 0 && written != asset.size {
         return Err(format!(
