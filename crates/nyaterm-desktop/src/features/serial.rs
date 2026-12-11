@@ -182,9 +182,12 @@ impl SerialBridgeFeatureState {
         // A second window joins a bridge another window already started: compare
         // against the live listen address, not this window's memory, so a shared
         // bridge on the same address is reconfigured, never stopped and rebound.
+        // `port: 0` asked the OS for a free one, so whatever it bound to is what
+        // was wanted; comparing it against 0 would rebind (and drop every remote
+        // reader) on each token or alias change.
         let wanted_addr = settings.addr.parse::<std::net::IpAddr>().ok();
         let listening = self.shared.host.listen_addr().is_some_and(|addr| {
-            addr.port() == settings.port
+            (settings.port == 0 || addr.port() == settings.port)
                 && wanted_addr.is_none_or(|wanted| wanted == addr.ip())
         });
         if listening {
@@ -1061,7 +1064,9 @@ mod tests {
             let endpoint = app.serial_bridge.endpoint().expect("bridge listens");
             assert!(app.serial_bridge.is_running());
 
-            // A new token reaches the running bridge in place, not a rebind.
+            // A new token reaches the running bridge in place, not a rebind. This
+            // is `port: 0` ("let the OS choose"): the live port is what was wanted,
+            // so comparing it against 0 must not count as a move.
             settings.token = "token-b".to_string();
             app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
             assert_eq!(
@@ -1069,10 +1074,19 @@ mod tests {
                 Some(endpoint.as_str())
             );
 
-            // A changed port rebinds.
-            settings.port = 0;
+            // A different explicit port rebinds: the listener moves.
+            let port = free_loopback_port();
+            settings.port = port;
             app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
             assert!(app.serial_bridge.is_running());
+            assert_eq!(
+                app.serial_bridge.endpoint().as_deref(),
+                Some(format!("http://127.0.0.1:{port}").as_str())
+            );
+            assert_ne!(
+                app.serial_bridge.endpoint().as_deref(),
+                Some(endpoint.as_str())
+            );
 
             // Disabled stops it.
             settings.enabled = false;
@@ -1081,6 +1095,16 @@ mod tests {
             assert_eq!(app.serial_bridge.endpoint(), None);
             let _ = cx;
         });
+    }
+
+    /// A loopback port that is free right now: bind one and let it go. Used to
+    /// give a test an explicit port to move the bridge to.
+    fn free_loopback_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("bind a free loopback port")
+            .local_addr()
+            .expect("read the bound port")
+            .port()
     }
 
     #[test]
