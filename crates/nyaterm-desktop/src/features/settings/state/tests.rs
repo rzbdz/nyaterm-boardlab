@@ -43,6 +43,23 @@ fn settings_state() -> SettingsFeatureState {
 }
 
 #[test]
+fn backup_layout_invalidates_old_completions_and_coalesced_writes() {
+    let mut state = settings_state();
+    let domain = SettingsPersistenceDomain::UiLayout;
+    let (old, _) = state.queue_persistence(domain).unwrap();
+    assert!(state.queue_persistence(domain).is_none());
+    state.invalidate_layout_persistence();
+    let (new, _) = state.queue_persistence(domain).unwrap();
+    assert!(new > old);
+    let completion = state.finish_persistence(domain, old, true);
+    assert!(!completion.apply_result);
+    assert!(completion.next.is_none());
+    assert!(state.dirty_persistence_domains().contains(&domain));
+    assert!(state.finish_persistence(domain, new, true).apply_result);
+    assert!(!state.dirty_persistence_domains().contains(&domain));
+}
+
+#[test]
 fn minimum_contrast_updates_render_policy_without_recoloring_the_palette() {
     let mut state = settings_state();
     let original = state.terminal_palette();
@@ -819,4 +836,19 @@ fn startup_list_survives_mode_changes_and_supports_ordered_edits() {
         state.summary().startup_targets,
         [StartupTarget::connection("b")]
     );
+}
+
+#[test]
+fn directory_inheritance_toggle_is_independent_and_can_be_reverted_with_the_settings_draft() {
+    let mut state = settings_state();
+    let baseline = state.summary().clone();
+    assert!(!baseline.terminal_duplicate_inherit_cwd);
+    state.toggle_terminal_duplicate_inherit_cwd();
+    assert!(state.summary().terminal_duplicate_inherit_cwd);
+    assert_eq!(
+        state.summary().terminal_reconnect_restore_cwd,
+        baseline.terminal_reconnect_restore_cwd
+    );
+    state.replace_summary(baseline);
+    assert!(!state.summary().terminal_duplicate_inherit_cwd);
 }

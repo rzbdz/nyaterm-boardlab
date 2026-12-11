@@ -80,6 +80,14 @@ impl NyaTermApp {
         &mut self,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .cloud_sync
+            .operations
+            .replacement_gate()
+            .backup_layout_pending()
+        {
+            return;
+        }
         if !self.settings.summary().startup_mode.restores_last_session() {
             self.shell.clear_session_persistence_dirty();
             return;
@@ -1085,10 +1093,9 @@ mod tests {
                 let metadata = app.session.metadata_mut("ssh-mode").unwrap();
                 metadata.disconnected = false;
                 metadata.ai_execution_profile = AiExecutionProfile::Posix;
-                metadata.pending_ssh_startup_command = Some(crate::models::StartupCommandRequest {
-                    command: "echo test".into(),
-                    delay_ms: 60_000,
-                });
+                metadata.pending_ssh_startup_command = Some(
+                    crate::models::StartupCommandRequest::explicit("echo test".into(), 60_000),
+                );
                 app.session.extend_pending_events([
                     SessionEvent::SshRuntimeModeConfirmed {
                         session_id: "ssh-mode".into(),

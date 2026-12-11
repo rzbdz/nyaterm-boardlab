@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _, Render,
+    AnyElement, AnyView, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     Subscription, Window, div,
 };
 use nyaterm_ui::{
@@ -25,6 +25,32 @@ type AppDialogHandler = dyn Fn(&mut NyaTermApp, &mut Context<NyaTermApp>) + 'sta
 type FormBusyPredicate = dyn Fn(&NyaTermApp) -> bool + 'static;
 type ConfirmHandler =
     dyn Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> bool + 'static;
+
+/// Button focus is independent of destructive styling. Existing confirmations
+/// default to Cancel; callers opt into a primary action for routine workflows.
+#[derive(Clone, Copy)]
+pub(in crate::features) struct ConfirmationOptions {
+    danger: bool,
+    focus_action: bool,
+}
+
+impl ConfirmationOptions {
+    pub(in crate::features) fn default_action(danger: bool) -> Self {
+        Self {
+            danger,
+            focus_action: true,
+        }
+    }
+}
+
+impl From<bool> for ConfirmationOptions {
+    fn from(danger: bool) -> Self {
+        Self {
+            danger,
+            focus_action: false,
+        }
+    }
+}
 
 struct AppDialogContent {
     app: Entity<NyaTermApp>,
@@ -88,11 +114,20 @@ impl Render for AppDialogFooter {
             .disabled(busy && !self.cancel_while_busy)
             .action_disabled(busy)
             .loading(busy)
-            .into_element()
     }
 }
 
 impl NyaTermApp {
+    pub(in crate::features) fn reactive_dialog_content(
+        &self,
+        render: impl Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> AnyElement + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyView {
+        let app = cx.entity();
+        cx.new(|cx| AppDialogContent::new(app, Rc::new(render), cx))
+            .into()
+    }
+
     pub(in crate::features) fn open_x11_install_dialog(
         &mut self,
         message: String,
@@ -258,12 +293,13 @@ impl NyaTermApp {
         *identity.borrow_mut() = Some(handle);
     }
 
-    pub(in crate::features) fn open_guarded_form_dialog<R, S, C, B>(
+    pub(in crate::features) fn open_guarded_form_dialog<T, R, S, C, B>(
         &mut self,
-        spec: (String, f32, String, R, S, C, B),
+        spec: (T, f32, String, R, S, C, B),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) where
+        T: IntoElement + Clone + 'static,
         R: Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> AnyElement + 'static,
         S: Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> bool + 'static,
         C: Fn(&mut NyaTermApp, &mut Context<NyaTermApp>) + 'static,
@@ -288,14 +324,15 @@ impl NyaTermApp {
         self.open_guarded_form_dialog_impl(spec, true, window, cx)
     }
 
-    fn open_guarded_form_dialog_impl<R, S, C, B>(
+    fn open_guarded_form_dialog_impl<T, R, S, C, B>(
         &mut self,
-        spec: (String, f32, String, R, S, C, B),
+        spec: (T, f32, String, R, S, C, B),
         cancel_while_busy: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> NyaDialogHandle
     where
+        T: IntoElement + Clone + 'static,
         R: Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> AnyElement + 'static,
         S: Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> bool + 'static,
         C: Fn(&mut NyaTermApp, &mut Context<NyaTermApp>) + 'static,
@@ -378,12 +415,13 @@ impl NyaTermApp {
         })
     }
 
-    pub(in crate::features) fn open_confirm_dialog<F>(
+    pub(in crate::features) fn open_confirm_dialog<F, O>(
         &mut self,
-        spec: (String, String, String, bool, F),
+        spec: (String, String, String, O, F),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) where
+        O: Into<ConfirmationOptions>,
         F: Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> bool + 'static,
     {
         let (title, message, action_label, danger, on_confirm) = spec;
@@ -394,30 +432,32 @@ impl NyaTermApp {
         );
     }
 
-    pub(in crate::features) fn open_confirm_dialog_with_cancel<F, C>(
+    pub(in crate::features) fn open_confirm_dialog_with_cancel<F, C, O>(
         &mut self,
-        spec: (String, String, String, bool, F, C),
+        spec: (String, String, String, O, F, C),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) where
+        O: Into<ConfirmationOptions>,
         F: Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> bool + 'static,
         C: Fn(&mut NyaTermApp, &mut Context<NyaTermApp>) + 'static,
     {
         self.open_confirm_content_dialog_with_cancel(spec, window, cx);
     }
 
-    pub(in crate::features) fn open_structured_confirm_dialog<F>(
+    pub(in crate::features) fn open_structured_confirm_dialog<F, O>(
         &mut self,
         spec: (
             String,
             nyaterm_ui::dialog::confirmation::ConfirmationBody,
             String,
-            bool,
+            O,
             F,
         ),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) where
+        O: Into<ConfirmationOptions>,
         F: Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> bool + 'static,
     {
         let (title, body, action, danger, confirm) = spec;
@@ -428,17 +468,19 @@ impl NyaTermApp {
         );
     }
 
-    fn open_confirm_content_dialog_with_cancel<F, C, M>(
+    fn open_confirm_content_dialog_with_cancel<F, C, M, O>(
         &mut self,
-        spec: (String, M, String, bool, F, C),
+        spec: (String, M, String, O, F, C),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) where
+        O: Into<ConfirmationOptions>,
         F: Fn(&mut NyaTermApp, &mut Window, &mut Context<NyaTermApp>) -> bool + 'static,
         C: Fn(&mut NyaTermApp, &mut Context<NyaTermApp>) + 'static,
         M: gpui::IntoElement + Clone + 'static,
     {
-        let (title, message, action_label, danger, on_confirm, on_cancel) = spec;
+        let (title, message, action_label, options, on_confirm, on_cancel) = spec;
+        let options = options.into();
         let cancel_label = t!("common.cancel").to_string();
         let app = cx.weak_entity();
         let on_confirm = Rc::new(on_confirm) as Rc<ConfirmHandler>;
@@ -448,9 +490,17 @@ impl NyaTermApp {
             let cancel_app = app.clone();
             let on_confirm = on_confirm.clone();
             let on_cancel = on_cancel.clone();
-            let footer =
-                NyaDialogFooter::new(cancel_label.clone(), action_label.clone()).cancel_on_enter();
-            let footer = if danger { footer.danger() } else { footer };
+            let footer = NyaDialogFooter::new(cancel_label.clone(), action_label.clone());
+            let footer = if options.danger {
+                footer.danger()
+            } else {
+                footer
+            };
+            let footer = if options.focus_action {
+                footer.focus_action()
+            } else {
+                footer
+            };
             NyaConfirmDialog::new(dialog.title(title.clone()).width(480.).padding(24.), footer)
                 .content(div().child(message.clone()))
                 .on_confirm(move |_, window, cx| {

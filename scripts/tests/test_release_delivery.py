@@ -90,7 +90,11 @@ class DeliveryTests(unittest.TestCase):
     def test_complete_focal_inventory_enters_checksums_without_changing_manifest_keys(self):
         release_channel.validate_candidate(self.dist, self.version)
         hashes = release_channel.checksums(self.dist)
-        self.assertTrue(artifact_catalog.names(artifact_catalog.FOCAL_TARGET, "glibc231", self.version) <= hashes.keys())
+        self.assertEqual(
+            {name for name in hashes if "_glibc231" in name},
+            {f"NyaTerm_{self.version}_linux_{arch}_glibc231{suffix}"
+             for arch in ("x64", "arm64") for suffix in (".tar.gz", ".deb")},
+        )
         manifest = json.loads((self.dist / "downloads.json").read_text())
         self.assertEqual(set(manifest["platforms"]), set(generate_release_metadata.download_artifacts(self.version)))
         next(self.dist.glob("*glibc231.deb")).write_bytes(b"damaged")
@@ -149,7 +153,7 @@ class DeliveryTests(unittest.TestCase):
         records.mkdir()
         for target, variant in artifact_catalog.packages(self.version, include_focal=True):
             value = release_provenance.record_v2(self.dist, target, self.sha, self.version, "123",
-                                                 variant=variant, compiler="rustc 1.99.1 (fixture)")
+                                                 variant=variant, compiler=f"rustc {artifact_catalog.toolchain()} (fixture)")
             (records / f"{target}-{variant}.json").write_text(json.dumps(value), encoding="utf-8")
         with patch.object(verify_candidate, "PUBLIC_KEY_PATH", public):
             verify_candidate.verify(self.dist, records, version=self.version, source_sha=self.sha, run_id="123")
@@ -204,10 +208,10 @@ class DeliveryTests(unittest.TestCase):
         records.mkdir()
         for target, variant in artifact_catalog.packages(self.version, include_focal=True):
             value = release_provenance.record_v2(self.dist, target, self.sha, self.version, "123",
-                                                 variant=variant, compiler="rustc 1.99.1 (fixture)")
+                                                 variant=variant, compiler=f"rustc {artifact_catalog.toolchain()} (fixture)")
             (records / f"{target}-{variant}.json").write_text(json.dumps(value), encoding="utf-8")
         release_provenance.verify_v2(self.dist, records, self.sha, self.version, "123")
-        path = records / f"{artifact_catalog.FOCAL_TARGET}-glibc231.json"
+        path = records / "aarch64-unknown-linux-gnu-glibc231.json"
         original = path.read_text()
         for field in ("variant", "artifact_version", "compiler", "lockfile_sha256", "build_config_sha256", "source_sha", "run_id"):
             value = json.loads(original)

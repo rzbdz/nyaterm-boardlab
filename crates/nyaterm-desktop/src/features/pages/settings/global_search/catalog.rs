@@ -136,7 +136,12 @@ pub(super) fn build_index(locale: &str, settings: &AppSettingsSummary) -> Vec<Se
                 );
                 let keys = shortcut_keys_for(shortcut.id.as_str(), &settings.keybindings)
                     .unwrap_or_else(|| shortcut.default_keys());
-                result.description = format_hotkey_for_display(&keys);
+                result.description =
+                    if keys.is_empty() && settings.keybindings.contains_key(shortcut.id.as_str()) {
+                        t!("settings.keybindingsDisabled", locale = locale).into_owned()
+                    } else {
+                        format_hotkey_for_display(&keys)
+                    };
                 result.aliases = format!("{} {}", keys, result.description).to_lowercase();
                 entries.push(result);
             }
@@ -553,6 +558,14 @@ pub(super) const DEFINITIONS: &[Definition] = &[
         parent: "settings.sessionBehavior",
         anchor: None,
         aliases: "",
+    },
+    Definition {
+        tab: SettingsTab::TerminalGeneral,
+        key: "settings.duplicateInheritCwd",
+        description: Some("settings.duplicateInheritCwdDesc"),
+        parent: "settings.sessionBehavior",
+        anchor: None,
+        aliases: "ssh duplicate multiplex cwd directory 复制 复用 目录",
     },
     Definition {
         tab: SettingsTab::TerminalGeneral,
@@ -1657,6 +1670,30 @@ pub(super) const DEFINITIONS: &[Definition] = &[
         parent: "__page__",
         anchor: None,
         aliases: "",
+    },
+    Definition {
+        tab: SettingsTab::Interaction,
+        key: "settings.terminalMenuLayout",
+        description: Some("settings.actionLayoutsDescription"),
+        parent: "__page__",
+        anchor: None,
+        aliases: "menu toolbar customize 菜单 工具栏 排序 隐藏",
+    },
+    Definition {
+        tab: SettingsTab::Interaction,
+        key: "settings.fileBrowserToolbarLayout",
+        description: Some("settings.actionLayoutsDescription"),
+        parent: "__page__",
+        anchor: None,
+        aliases: "menu toolbar customize 菜单 工具栏 排序 隐藏",
+    },
+    Definition {
+        tab: SettingsTab::Interaction,
+        key: "settings.connectionsToolbarLayout",
+        description: Some("settings.actionLayoutsDescription"),
+        parent: "__page__",
+        anchor: None,
+        aliases: "menu toolbar customize 菜单 工具栏 排序 隐藏",
     },
     Definition {
         tab: SettingsTab::Interaction,

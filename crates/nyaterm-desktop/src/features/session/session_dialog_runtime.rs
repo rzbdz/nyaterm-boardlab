@@ -357,7 +357,7 @@ impl NyaTermApp {
         if self.terminal_local_mode_session() == Some(session_id) {
             self.exit_terminal_local_mode(cx);
         }
-        self.terminal.cancel_serial_reconnect_enter(session_id);
+        self.terminal.cancel_pending_automatic_input(session_id);
         // A tab that is being taken off (closed) has no background retry left.
         self.cancel_serial_reconnect(session_id);
         // A tmux host closing takes its virtual pane sessions with it —

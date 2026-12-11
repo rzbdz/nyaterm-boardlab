@@ -1183,6 +1183,12 @@ impl NyaTermApp {
         use nyaterm_automation_runtime::host::{AutomationError, ErrorKind};
         self.validate_script_lease(run, handle)
             .map_err(ScriptWriteError::Unavailable)?;
+        if !bytes.is_empty() {
+            self.mcp
+                .capabilities
+                .terminal_executions
+                .revoke_posix_shell_confirmation(&handle.id);
+        }
         let failed = || {
             ScriptWriteError::Unavailable(AutomationError::new(
                 ErrorKind::Host,
@@ -1201,9 +1207,10 @@ impl NyaTermApp {
                 }
                 Err(_) => return Err(failed()),
             }
+            self.invalidate_terminal_shell_evidence_after_input(&handle.id, bytes);
             self.commands.mark_completion_sensitive(&handle.id);
             if !bytes.is_empty() {
-                self.terminal.cancel_serial_reconnect_enter(&handle.id);
+                self.terminal.cancel_pending_automatic_input(&handle.id);
             }
             if bytes.contains(&b'\r') || bytes.contains(&b'\n') {
                 self.commands.complete_completion_submission(&handle.id);
@@ -1237,6 +1244,20 @@ impl NyaTermApp {
                 command: include.then(|| command.to_string()),
             },
         );
+    }
+
+    fn invalidate_terminal_shell_evidence_after_input(&mut self, session_id: &str, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.mcp
+            .capabilities
+            .terminal_executions
+            .invalidate_posix_marker_prompt(session_id);
+        if let Some(view) = self.terminal.view.views.get_mut(session_id) {
+            // The last prompt cannot authorize another write while input is in flight.
+            view.invalidate_shell_evidence();
+        }
     }
 
     fn write_terminal_input_recorded_impl(
@@ -1307,8 +1328,9 @@ impl NyaTermApp {
             self.record_terminal_session_write_failure(session_id, "input", &error);
             return Err(error.into());
         }
+        self.invalidate_terminal_shell_evidence_after_input(session_id, bytes);
         if !bytes.is_empty() {
-            self.terminal.cancel_serial_reconnect_enter(session_id);
+            self.terminal.cancel_pending_automatic_input(session_id);
         }
         self.record_macro_input(session_id, bytes, macro_line.as_deref(), sensitive);
         if bytes.contains(&b'\r') || bytes.contains(&b'\n') {
@@ -1418,8 +1440,9 @@ impl NyaTermApp {
             self.record_terminal_session_write_failure(session_id, "raw input", &error);
             return Err(error.into());
         }
+        self.invalidate_terminal_shell_evidence_after_input(session_id, bytes);
         if !bytes.is_empty() {
-            self.terminal.cancel_serial_reconnect_enter(session_id);
+            self.terminal.cancel_pending_automatic_input(session_id);
         }
         if disposition.record_raw_input
             && self
@@ -1460,6 +1483,7 @@ impl NyaTermApp {
         let encoded = zeroize::Zeroizing::new(self.encode_session_outgoing(session_id, bytes)?);
         match self.session.manager().write(session_id, &encoded) {
             Ok(()) => {
+                self.invalidate_terminal_shell_evidence_after_input(session_id, bytes);
                 self.commands.mark_completion_sensitive(session_id);
                 if bytes.contains(&b'\r') || bytes.contains(&b'\n') {
                     self.commands.complete_completion_submission(session_id);
@@ -1510,8 +1534,9 @@ impl NyaTermApp {
             .manager()
             .write(session_id, &encoded)
             .map_err(|error| self.terminal_session_write_error_text(session_id, error))?;
+        self.invalidate_terminal_shell_evidence_after_input(session_id, bytes);
         if !bytes.is_empty() {
-            self.terminal.cancel_serial_reconnect_enter(session_id);
+            self.terminal.cancel_pending_automatic_input(session_id);
         }
         if bytes.contains(&b'\r') || bytes.contains(&b'\n') {
             self.commands.complete_completion_submission(session_id);
@@ -1636,8 +1661,9 @@ impl NyaTermApp {
             self.record_terminal_session_write_failure(session_id, "framed input", &error);
             return Err(error);
         }
+        self.invalidate_terminal_shell_evidence_after_input(session_id, wire_bytes);
         if !wire_bytes.is_empty() {
-            self.terminal.cancel_serial_reconnect_enter(session_id);
+            self.terminal.cancel_pending_automatic_input(session_id);
         }
         self.record_macro_paste(session_id, recording_bytes);
         if disposition.record_logical_input

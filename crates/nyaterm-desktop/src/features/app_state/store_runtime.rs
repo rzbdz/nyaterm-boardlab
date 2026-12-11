@@ -298,6 +298,13 @@ impl NyaTermApp {
                         // flush inside `apply_loaded_sessions` could not promise.
                         this.flush_connection_panel_snapshot(cx);
                         this.flush_transfer_panel_snapshot(cx);
+                        // A proxy entry, a connection's network settings or a vault
+                        // password may just have changed in local state. Re-resolve
+                        // open browser tabs against it: the fingerprint makes this a
+                        // no-op for unrelated replies, and an unchanged route is
+                        // never restarted. This runs before the deferred shared
+                        // refresh, so the tab does not keep a stale relay meanwhile.
+                        this.refresh_browser_proxy_tabs(cx);
                         if let Some(domain) = shared_domain {
                             this.request_shared_state_refresh(domain, cx);
                         }
@@ -366,7 +373,17 @@ impl NyaTermApp {
             self.settings
                 .mark_persistence_dirty(SettingsPersistenceDomain::UiLayout);
         }
-        let settings_domains = self.settings.dirty_persistence_domains();
+        // A window may close while the import worker or its refresh is pending.
+        // Its pre-import layout must not overwrite the committed backup.
+        let layout_restore_pending = self
+            .cloud_sync
+            .operations
+            .replacement_gate()
+            .backup_layout_pending();
+        let mut settings_domains = self.settings.dirty_persistence_domains();
+        if layout_restore_pending {
+            settings_domains.retain(|domain| *domain != SettingsPersistenceDomain::UiLayout);
+        }
         let settings = self.settings.summary().clone();
         let keyword_highlights = self
             .settings
@@ -380,7 +397,8 @@ impl NyaTermApp {
             .translation
             .settings_persistence_is_dirty()
             .then(|| self.translation.pending_settings());
-        let workspace = preserve_workspace.then(|| self.capture_workspace_close_snapshot());
+        let workspace = (preserve_workspace && !layout_restore_pending)
+            .then(|| self.capture_workspace_close_snapshot());
         let snapshot = ShutdownPersistenceSnapshot {
             settings,
             settings_domains,

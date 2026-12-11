@@ -234,13 +234,20 @@ class PackageNativeTests(unittest.TestCase):
                     self.assertIn(f"{identity.macos_bundle_name}/Contents/MacOS/NyaTerm", handle.getnames())
 
     def test_base_macos_bundle_signs_mcp_without_optional_native_resources(self) -> None:
-        with staged_package("aarch64-apple-darwin") as (root, binary, info):
-            with mock.patch.object(package_native, "run") as run:
-                package_native.create_macos_packages(binary, info, "2.0.0", "2.0.0")
-            commands = [call.args[0] for call in run.call_args_list]
-            self.assertTrue(any(command[0] == "codesign" and command[-1].endswith("nyaterm-mcp") for command in commands))
-            with tarfile.open(next((root / "dist").glob("*.tar.gz"))) as archive:
-                self.assertFalse(any("/spice/" in name or "/adb/" in name or "-helper" in name for name in archive.getnames()))
+        for target in ("x86_64-apple-darwin", "aarch64-apple-darwin"):
+            with self.subTest(target=target), staged_package(target) as (root, binary, info):
+                with mock.patch.object(package_native, "run") as run:
+                    package_native.create_macos_packages(binary, info, "2.0.0", "2.0.0")
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertTrue(any(command[0] == "codesign" and command[-1].endswith("nyaterm-mcp") for command in commands))
+                with tarfile.open(next((root / "dist").glob("*.tar.gz"))) as archive:
+                    self.assertFalse(any("/spice/" in name or "/adb/" in name or "-helper" in name for name in archive.getnames()))
+                    binaries = {
+                        member.name.removeprefix("NyaTerm.app/Contents/MacOS/")
+                        for member in archive.getmembers()
+                        if member.isfile() and member.name.startswith("NyaTerm.app/Contents/MacOS/")
+                    }
+                    self.assertEqual(binaries, {"NyaTerm", "nyaterm-mcp"})
 
     def test_nsis_base_installer_does_not_own_optional_component_directories(self) -> None:
         with staged_package("x86_64-pc-windows-msvc") as (root, binary, info):
@@ -560,6 +567,19 @@ class PackageNativeTests(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             package_native.parse_dpkg_dependencies("shlibs:Depends=\n")
+
+    def test_release_documents_include_third_party_notices(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory)
+            package_native.copy_release_documents(destination, "2.1.0")
+            license_text = (destination / "LICENSE").read_text(encoding="utf-8")
+            self.assertIn("Third-Party Notices", license_text)
+            self.assertIn("fnOS icon", license_text)
+            self.assertIn("CC BY 4.0", license_text)
+            self.assertIn("https://selfh.st/icons/", license_text)
+            self.assertIn("https://github.com/selfhst/icons/blob/main/svg/fnos.svg", license_text)
+            self.assertIn("https://creativecommons.org/licenses/by/4.0/", license_text)
+            self.assertIn('added width="32" and height="32"', license_text)
 
     def test_native_icon_resources_have_expected_formats_and_sizes(self) -> None:
         expected_png_sizes = {

@@ -11,7 +11,10 @@ use crate::features::NyaTermApp;
 use crate::features::terminal::command_suggestions::paste::SuggestionPasteContext;
 use crate::features::terminal::editing_payload::shell_edit_payload;
 use crate::features::terminal::editing_state::SnapshotEvidence;
-use crate::models::{is_multi_line_paste, normalize_paste_newlines};
+use crate::models::{
+    BRACKETED_PASTE_END, BRACKETED_PASTE_START, normalize_paste_newlines,
+    strip_bracketed_paste_markers,
+};
 
 impl NyaTermApp {
     pub(in crate::features) fn paste_from_clipboard(
@@ -58,6 +61,12 @@ impl NyaTermApp {
             .active_id_owned()
             .filter(|session_id| self.remote_desktop.is_session(session_id))
         {
+            let text = strip_bracketed_paste_markers(&text);
+            if text.is_empty() {
+                self.shell.set_status("clipboard text is empty".to_string());
+                cx.notify();
+                return;
+            }
             let _ = self.send_remote_committed_text(&session_id, &text);
 
             cx.notify();
@@ -79,6 +88,8 @@ impl NyaTermApp {
         {
             return;
         }
+        let text = normalize_paste_newlines(&text);
+        let text = strip_bracketed_paste_markers(&text);
         if text.is_empty() {
             self.shell.set_status("clipboard text is empty".to_string());
             cx.notify();
@@ -88,12 +99,12 @@ impl NyaTermApp {
             .settings
             .summary()
             .terminal_show_multi_line_paste_dialog
-            && is_multi_line_paste(&text)
+            && text.contains('\n')
         {
-            self.open_multi_line_paste_review(text, window, cx);
+            self.open_multi_line_paste_review(text.into_owned(), window, cx);
             return;
         }
-        let payload = normalize_paste_newlines(&text);
+        let payload = text;
         // Tauri pasteText: replace smart input selection when present.
         if let Some(selected) = self.smart_cursor_selected_input_range()
             && self.replace_smart_input_selection_with_paste(selected, &payload, cx)
@@ -133,6 +144,70 @@ impl NyaTermApp {
         cx.notify();
     }
 
+    pub(in crate::features) fn preview_history_command(
+        &mut self,
+        session_id: &str,
+        entry_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.security.screen_locked() || self.session.active_id() != Some(session_id) {
+            return;
+        }
+        let Some(entry) = self.session.session_history_entry(session_id, entry_id) else {
+            return;
+        };
+        let text = entry.command.clone();
+        self.dismiss_command_suggestions(cx);
+        let context = self.history_paste_context(session_id, cx);
+        self.open_multi_line_paste_review(text, window, cx);
+        self.terminal.paste.history = Some(context);
+    }
+
+    pub(in crate::features) fn fill_automatic_history_command(
+        &mut self,
+        session_id: &str,
+        entry_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = self.session.session_history_entry(session_id, entry_id) else {
+            return;
+        };
+        let text = entry.command.clone();
+        if text.contains(['\r', '\n']) {
+            self.preview_history_command(session_id, entry_id, window, cx);
+            return;
+        }
+        self.dismiss_command_suggestions(cx);
+        let context = self.history_paste_context(session_id, cx);
+        match self.validate_history_paste_input(&context, cx) {
+            Ok(snapshot) => {
+                if self.send_reviewed_terminal_command(session_id, snapshot, &text, false, cx) {
+                    self.shell.set_status(t!("panel.historyFilled").to_string());
+                }
+            }
+            Err(_) => {
+                self.shell
+                    .set_status(t!("panel.historyInputChanged").to_string());
+                cx.notify();
+            }
+        }
+        self.focus_active_workspace_surface(window, cx);
+    }
+
+    pub(in crate::features) fn history_paste_review_active(&self) -> bool {
+        self.terminal.paste.history.is_some()
+    }
+
+    pub(in crate::features) fn copy_paste_review(&self, cx: &mut Context<Self>) {
+        if !self.security.screen_locked()
+            && let Some(text) = self.multi_line_paste_text(cx)
+        {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     pub(in crate::features) fn open_pending_suggestion_paste(
         &mut self,
         window: &mut Window,
@@ -164,6 +239,20 @@ impl NyaTermApp {
             .get(session_id)
             .map(|view| view.protocol_state.bracketed_paste)
             .unwrap_or(false)
+    }
+
+    pub(in crate::features) fn history_paste_fill_unavailable(&self, text: &str) -> bool {
+        self.terminal.paste.history.as_ref().is_none_or(|context| {
+            !self.history_paste_target_available(context)
+                || (text.contains(['\r', '\n', '\t'])
+                    && !self.session_bracketed_paste(&context.session_id))
+                || !self
+                    .terminal
+                    .editing
+                    .sessions
+                    .get(&context.session_id)
+                    .is_some_and(|state| state.allows_editing())
+        })
     }
 
     pub(in crate::features) fn suggestion_paste_needs_bracketed_shell(&self) -> bool {
@@ -218,10 +307,12 @@ impl NyaTermApp {
         bracketed: bool,
     ) -> Vec<u8> {
         if bracketed {
-            let mut out = Vec::with_capacity(body.len() + 12);
-            out.extend_from_slice(b"\x1b[200~");
+            let mut out = Vec::with_capacity(
+                body.len() + BRACKETED_PASTE_START.len() + BRACKETED_PASTE_END.len(),
+            );
+            out.extend_from_slice(BRACKETED_PASTE_START.as_bytes());
             out.extend_from_slice(body);
-            out.extend_from_slice(b"\x1b[201~");
+            out.extend_from_slice(BRACKETED_PASTE_END.as_bytes());
             out
         } else {
             body.to_vec()
@@ -242,6 +333,8 @@ impl NyaTermApp {
         {
             return;
         }
+        let text = normalize_paste_newlines(text);
+        let text = strip_bracketed_paste_markers(&text);
         if text.is_empty() {
             return;
         }
@@ -277,7 +370,7 @@ impl NyaTermApp {
         };
         let mut ok_sessions = Vec::new();
         let recording_bytes = text.as_bytes();
-        let primary_bytes = match self.wrap_terminal_paste_bytes_for_session(&session_id, text) {
+        let primary_bytes = match self.wrap_terminal_paste_bytes_for_session(&session_id, &text) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.set_terminal_status_if_changed(format!("paste failed: {error}"));
@@ -288,7 +381,7 @@ impl NyaTermApp {
         let byte_count = primary_bytes.len();
         // A newline inside bracketed paste edits the shell buffer; only a
         // later Enter or OSC boundary can confirm an actual submission.
-        let navigation_candidate = if primary_bytes.starts_with(b"\x1b[200~") {
+        let navigation_candidate = if primary_bytes.starts_with(BRACKETED_PASTE_START.as_bytes()) {
             None
         } else {
             self.prepare_command_navigation_input(text.as_bytes())
@@ -310,7 +403,7 @@ impl NyaTermApp {
         let mut synced = 0usize;
         let mut failed = 0usize;
         for peer_id in peers {
-            let peer_bytes = match self.wrap_terminal_paste_bytes_for_session(&peer_id, text) {
+            let peer_bytes = match self.wrap_terminal_paste_bytes_for_session(&peer_id, &text) {
                 Ok(bytes) => bytes,
                 Err(_) => {
                     failed += 1;
@@ -369,6 +462,39 @@ impl NyaTermApp {
             cx.notify();
             return;
         };
+        if let Some(context) = self.terminal.paste.history.take() {
+            let snapshot = self.validate_history_paste_input(&context, cx);
+            if let Ok(snapshot) = snapshot {
+                if text.contains(['\r', '\n', '\t'])
+                    && !self.session_bracketed_paste(&context.session_id)
+                {
+                    self.terminal.paste.history = Some(context);
+                    self.shell
+                        .set_status(t!("panel.historyInputChanged").to_string());
+                    cx.notify();
+                    return;
+                }
+                if self.send_reviewed_terminal_command(
+                    &context.session_id,
+                    snapshot,
+                    &text,
+                    false,
+                    cx,
+                ) {
+                    self.terminal.paste.clear();
+                    self.shell.set_status(t!("panel.historyFilled").to_string());
+                    self.focus_active_workspace_surface(window, cx);
+                } else {
+                    self.terminal.paste.history = Some(context);
+                }
+            } else {
+                self.terminal.paste.history = Some(context);
+                self.shell
+                    .set_status(t!("panel.historyInputChanged").to_string());
+                cx.notify();
+            }
+            return;
+        }
         if let Some(review) = self.terminal.paste.suggestion.take() {
             self.terminal.paste.clear();
             self.send_reviewed_command_suggestion(&review.context, &text, false, cx);
@@ -389,6 +515,9 @@ impl NyaTermApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.history_paste_review_active() {
+            return;
+        }
         let Some(text) = self.multi_line_paste_text(cx) else {
             self.shell
                 .set_status("no multi-line paste is active".to_string());
@@ -428,6 +557,17 @@ impl NyaTermApp {
                 return;
             }
         };
+        self.send_reviewed_terminal_command(&context.session_id, snapshot, text, by_line, cx);
+    }
+
+    fn send_reviewed_terminal_command(
+        &mut self,
+        session_id: &str,
+        snapshot: std::sync::Arc<nyaterm_terminal::TerminalSnapshot>,
+        text: &str,
+        by_line: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let state = self
             .terminal
             .editing
@@ -444,18 +584,19 @@ impl NyaTermApp {
             self.shell
                 .set_status("Cannot safely paste this suggestion; select it again");
             cx.notify();
-            return;
+            return false;
         }
         // Direct completion paste retains the fill-only contract. The separate
         // line-by-line action is the user's explicit request to submit lines.
+        let bracketed = self.session_bracketed_paste(session_id);
         if !by_line
-            && (!state.allows_editing() || !self.session_bracketed_paste(&context.session_id))
+            && (!state.allows_editing() || (text.contains(['\r', '\n', '\t']) && !bracketed))
         {
             self.shell.set_status(
                 "Direct suggestion paste requires a shell with bracketed paste enabled",
             );
             cx.notify();
-            return;
+            return false;
         }
         let insertion = if by_line {
             String::from_utf8(line_by_line_paste_bytes(text)).expect("UTF-8 paste text")
@@ -484,22 +625,22 @@ impl NyaTermApp {
         let Some(mut plan) = plan else {
             self.shell.set_status("Cannot plan this suggestion paste");
             cx.notify();
-            return;
+            return false;
         };
-        let insertion_wire = if by_line {
-            self.encode_session_outgoing(&context.session_id, insertion.as_bytes())
+        let insertion_wire = if !by_line && bracketed {
+            self.wrap_terminal_paste_bytes_for_session(session_id, &insertion)
         } else {
-            self.wrap_terminal_paste_bytes_for_session(&context.session_id, &insertion)
+            self.encode_session_outgoing(session_id, insertion.as_bytes())
         };
         let insertion_wire = match insertion_wire {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.shell.set_status(format!("paste failed: {error}"));
                 cx.notify();
-                return;
+                return false;
             }
         };
-        let mode = self.terminal_key_mode_for_session(Some(&context.session_id));
+        let mode = self.terminal_key_mode_for_session(Some(session_id));
         let (wire, logical) = shell_edit_payload(&plan, mode, insertion_wire);
         if by_line {
             plan.predicted = input.clone();
@@ -510,15 +651,15 @@ impl NyaTermApp {
         }
         self.terminal.view.frame_pipeline.arm_output_event_wake();
         let result = if by_line {
-            self.write_session_wire_input_recorded_as(&context.session_id, &wire, &logical)
+            self.write_session_wire_input_recorded_as(session_id, &wire, &logical)
         } else {
-            self.write_session_literal_wire_input_recorded_as(&context.session_id, &wire, &logical)
+            self.write_session_literal_wire_input_recorded_as(session_id, &wire, &logical)
         };
         if let Err(error) = result {
             self.terminal.editing.state_mut().invalidate();
             self.shell.set_status(format!("paste failed: {error}"));
             cx.notify();
-            return;
+            return false;
         }
         let state = self.terminal.editing.state_mut();
         state.model.accept_plan(plan, Instant::now());
@@ -533,7 +674,7 @@ impl NyaTermApp {
                 .filter(|line| !line.is_empty())
                 .map(ToOwned::to_owned)
                 .collect();
-            self.record_submitted_command_history(&[&context.session_id], submitted);
+            self.record_submitted_command_history(&[session_id], submitted);
         }
         self.clear_terminal_selection(cx);
         self.arm_terminal_input_wake(cx);
@@ -544,6 +685,7 @@ impl NyaTermApp {
             "Suggestion pasted; press Enter to execute"
         });
         cx.notify();
+        true
     }
 
     pub(in crate::features) fn handle_multi_line_paste_key_down(
@@ -598,7 +740,8 @@ fn multi_line_paste_shortcut(keystroke: &Keystroke) -> Option<MultiLinePasteShor
 
 fn normalized_review_text(text: &str) -> Option<String> {
     let text = normalize_paste_newlines(text);
-    (!text.is_empty()).then_some(text)
+    let text = strip_bracketed_paste_markers(&text);
+    (!text.is_empty()).then(|| text.into_owned())
 }
 
 fn line_by_line_paste_bytes(text: &str) -> Vec<u8> {
@@ -614,12 +757,13 @@ fn line_by_line_paste_bytes(text: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use gpui::{
-        Entity, InteractiveElement as _, IntoElement, Keystroke, ParentElement as _, Render,
-        Styled as _, TestAppContext, div,
+        AppContext as _, Entity, InteractiveElement as _, IntoElement, Keystroke,
+        ParentElement as _, Render, Styled as _, TestAppContext, div,
     };
 
     use crate::features::NyaTermApp;
     use crate::features::test_support::app_with_visible_local_session;
+    use crate::models::strip_bracketed_paste_markers;
     use crate::test_support::TestConfigDir;
 
     use super::{
@@ -666,6 +810,15 @@ mod tests {
     }
 
     #[test]
+    fn existing_bracketed_paste_markers_are_not_wrapped_twice() {
+        let text = strip_bracketed_paste_markers("\x1b[200~one\n二\x1b[201~");
+        assert_eq!(
+            NyaTermApp::wrap_terminal_paste_wire_bytes_for_bracketed(text.as_bytes(), true),
+            b"\x1b[200~one\n\xe4\xba\x8c\x1b[201~"
+        );
+    }
+
+    #[test]
     fn line_by_line_paste_keeps_each_logical_line_and_appends_enter() {
         assert_eq!(
             line_by_line_paste_bytes("first\n第二\n"),
@@ -703,7 +856,127 @@ mod tests {
             normalized_review_text("first\r\nsecond\rthird").as_deref(),
             Some("first\nsecond\nthird")
         );
+        assert_eq!(
+            normalized_review_text("\x1b[200~first\x1b[201~").as_deref(),
+            Some("first")
+        );
+        assert_eq!(normalized_review_text("\x1b[200~\x1b[201~"), None);
+        assert_eq!(normalized_review_text("\x1b[20\x1b[201~1~"), None);
+        let reviewed = normalized_review_text("前\x1b[20\x1b[201~1~后\r\nnext\n").unwrap();
+        assert_eq!(reviewed, "前后\nnext\n");
+        assert_eq!(
+            line_by_line_paste_bytes(&reviewed),
+            "前后\rnext\r\r".as_bytes()
+        );
         assert_eq!(normalized_review_text(""), None);
+    }
+
+    #[test]
+    fn paste_review_strips_existing_bracketed_paste_markers() {
+        let dir = TestConfigDir::new("nyaterm-paste-review-strip-markers");
+        let mut cx = TestAppContext::single();
+        let _test_app_cleanup = crate::test_support::TestAppCleanup::new(&cx);
+        let app = app_with_visible_local_session(&mut cx, dir.path(), "session-a");
+        let host_app = app.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| FocusHost { app: host_app });
+
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.paste_terminal_text(
+                    "\x1b[200~first\nsecond\x1b[201~\r\n".to_string(),
+                    window,
+                    cx,
+                );
+                assert!(app.terminal.overlay_visibility().paste_review);
+                assert_eq!(
+                    app.multi_line_paste_text(cx).as_deref(),
+                    Some("first\nsecond\n")
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn clipboard_markers_do_not_reach_the_session_wire() {
+        use crate::models::SessionLaunchConfig;
+        use nyaterm_transport::TelnetSessionConfig;
+        use std::io::Read;
+        use std::net::TcpListener;
+
+        let dir = TestConfigDir::new("nyaterm-paste-marker-wire");
+        let mut cx = TestAppContext::single();
+        let _test_app_cleanup = crate::test_support::TestAppCleanup::new(&cx);
+        let app = app_with_visible_local_session(&mut cx, dir.path(), "local");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (manager, id) = cx.update_entity(&app, |app, _| {
+            let manager = app.session.manager_handle();
+            let metadata = app
+                .session
+                .metadata_entries()
+                .find(|(id, _)| *id == "local")
+                .unwrap()
+                .1
+                .clone();
+            let config = TelnetSessionConfig {
+                host: "127.0.0.1".into(),
+                port,
+                raw_tcp: true,
+                ..TelnetSessionConfig::default()
+            };
+            let info = manager.create_telnet_session(config.clone()).unwrap();
+            let mut metadata = metadata.clone();
+            metadata.launch_config = SessionLaunchConfig::Telnet(config);
+            app.session.register_session_metadata(&info.id, metadata);
+            app.terminal
+                .seed_session_view(info.id.clone(), String::new(), "UTF-8");
+            app.session.select_active_session(&info.id);
+            (manager, info.id)
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .unwrap();
+        let host_app = app.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| FocusHost { app: host_app });
+
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.paste_terminal_text("\x1b[200~paste\x1b[201~".to_string(), window, cx);
+            });
+        });
+        let mut plain = [0u8; 5];
+        stream.read_exact(&mut plain).unwrap();
+        assert_eq!(&plain, b"paste");
+
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.terminal
+                    .view
+                    .views
+                    .get_mut(&id)
+                    .unwrap()
+                    .protocol_state
+                    .bracketed_paste = true;
+                app.paste_terminal_text("\x1b[200~paste\x1b[201~".to_string(), window, cx);
+            });
+        });
+        let expected = b"\x1b[200~paste\x1b[201~";
+        let mut bracketed = vec![0; expected.len()];
+        stream.read_exact(&mut bracketed).unwrap();
+        assert_eq!(bracketed, expected);
+
+        cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.send_terminal_paste_input("前\x1b[20\x1b[201~1~后\r\nnext\n", cx);
+            });
+        });
+        // The default Telnet Enter mode maps logical line breaks to CR.
+        let expected = "\x1b[200~前后\rnext\r\x1b[201~".as_bytes();
+        let mut bracketed = vec![0; expected.len()];
+        stream.read_exact(&mut bracketed).unwrap();
+        assert_eq!(bracketed, expected);
+        manager.close(&id).unwrap();
     }
 
     #[test]

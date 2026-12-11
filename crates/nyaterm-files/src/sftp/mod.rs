@@ -4,6 +4,7 @@
 //! targets; downloads validate remote names, local path boundaries, and symbolic
 //! links to prevent server-controlled names from redirecting local writes.
 
+mod browse;
 mod chunks;
 mod lightweight;
 
@@ -63,6 +64,9 @@ mod transfer_paths;
 mod tuning;
 mod upload;
 use upload::{upload_local_file, upload_local_file_bytes, upload_reader_bytes};
+pub mod download_destination;
+#[cfg(test)]
+mod download_destination_tests;
 pub mod upload_source;
 use upload_source::{SftpUploadSource, UploadInput};
 mod upload_metadata;
@@ -105,6 +109,7 @@ pub struct SftpService {
     compatibility: Option<Arc<SftpCompatibilityState>>,
     session_id: u64,
     export_budget: Arc<tokio::sync::Semaphore>,
+    browse: Arc<browse::BrowseResources>,
 }
 
 tokio::task_local! {
@@ -353,14 +358,11 @@ async fn close_sftp_session(session: OpenSftpSession) {
 }
 
 async fn close_upload_session(session: OpenSftpSession, runtime: &UploadRuntime) {
-    if runtime.retry_ready() {
-        close_sftp_session(session).await;
-        return;
-    }
+    let reusable = runtime.retry_ready();
     // An uncertain request may still be running on the server. Do not retain
     // the compatibility channel for another operation or a manual retry.
     let _ = SFTP_COMPATIBILITY_CACHE.try_with(|cache| {
-        if let Some(cache) = cache {
+        if !reusable && let Some(cache) = cache {
             let mut cached = cache.lock().unwrap_or_else(|error| error.into_inner());
             if cached
                 .as_ref()
@@ -370,7 +372,25 @@ async fn close_upload_session(session: OpenSftpSession, runtime: &UploadRuntime)
             }
         }
     });
-    let _ = tokio::time::timeout(Duration::from_secs(5), force_close_sftp_session(session)).await;
+    // Cancellation can arrive before a write invalidates the retry state.
+    // Cleanup must remain bounded on that path too.
+    let cleanup = async move {
+        if reusable {
+            close_sftp_session(session).await;
+        } else {
+            force_close_sftp_session(session).await;
+        }
+    };
+    if tokio::time::timeout(Duration::from_secs(5), cleanup)
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            stage = "upload_cleanup",
+            category = "timeout",
+            "SFTP upload cleanup timed out"
+        );
+    }
 }
 
 async fn force_close_sftp_session(session: OpenSftpSession) {
@@ -622,6 +642,7 @@ impl SftpService {
             compatibility,
             session_id: NEXT_SFTP_COMPATIBILITY_SESSION_ID.fetch_add(1, Ordering::Relaxed),
             export_budget,
+            browse: Arc::new(browse::BrowseResources::default()),
         }
     }
 
@@ -644,6 +665,7 @@ impl SftpService {
             compatibility,
             session_id: NEXT_SFTP_COMPATIBILITY_SESSION_ID.fetch_add(1, Ordering::Relaxed),
             export_budget,
+            browse: Arc::new(browse::BrowseResources::default()),
         })
     }
 
@@ -2007,17 +2029,68 @@ impl SftpService {
         local_path: impl Into<PathBuf>,
         control: SftpTransferControl,
         options: SftpTransferOptions,
-        mut progress: F,
+        progress: F,
     ) -> anyhow::Result<SftpTransferSummary>
     where
         F: FnMut(SftpTransferProgress) + Send + 'static,
     {
         let options = self.effective_transfer_options(options);
-        let source_service_id = self.session_id;
         let path_options =
             SftpPathTransferOptions::default().with_transfer_options(options.clone());
+        self.download_file_with_destination(
+            remote_path,
+            local_path.into(),
+            control,
+            path_options,
+            None,
+            progress,
+        )
+    }
+
+    /// Explicit single-file download: publish only after success and never resume
+    /// from or publish a partial file, regardless of the UI's transfer settings.
+    pub fn download_to_destination<F>(
+        &self,
+        remote_path: &str,
+        destination: download_destination::SftpDownloadDestination,
+        control: SftpTransferControl,
+        options: SftpTransferOptions,
+        progress: F,
+    ) -> anyhow::Result<SftpTransferSummary>
+    where
+        F: FnMut(SftpTransferProgress) + Send + 'static,
+    {
+        control.check_cancelled()?;
+        let options = self
+            .effective_transfer_options(options)
+            .with_resume_broken_transfer(false);
+        let path_options = SftpPathTransferOptions::default().with_transfer_options(options);
+        destination.authorize(&path_options)?;
+        self.download_file_with_destination(
+            &RemoteFilePath::new(remote_path),
+            destination.path().to_owned(),
+            control,
+            path_options,
+            Some(destination),
+            progress,
+        )
+    }
+
+    fn download_file_with_destination<F>(
+        &self,
+        remote_path: &RemoteFilePath,
+        local_path: PathBuf,
+        control: SftpTransferControl,
+        path_options: SftpPathTransferOptions,
+        destination: Option<download_destination::SftpDownloadDestination>,
+        mut progress: F,
+    ) -> anyhow::Result<SftpTransferSummary>
+    where
+        F: FnMut(SftpTransferProgress) + Send + 'static,
+    {
+        let options = path_options.transfer_options().clone();
+        let source_service_id = self.session_id;
         let remote_path = remote_path.clone();
-        let local_path = local_path.into();
         let config = self.config.clone();
         let factory = self.session_factory();
         self.run_operation("download_file", async move {
@@ -2025,6 +2098,9 @@ impl SftpService {
             let download_root = crate::download_path::root_for_target(&local_path);
             for _attempt in 0..=options.max_retries() {
                 control.check_cancelled()?;
+                if let Some(destination) = &destination {
+                    destination.validate()?;
+                }
                 let result = async {
                     let codec = SftpPathCodec::from_ssh_config(&config)?;
                     let parameters = TransferParameters::new(&options, &config.sftp);
@@ -2061,7 +2137,12 @@ impl SftpService {
                 match result {
                     Ok(summary) => return Ok(summary),
                     Err(error) if is_sftp_transfer_cancelled(&error) => return Err(error),
-                    Err(error) => last_error = Some(error),
+                    Err(error) => {
+                        if let Some(destination) = &destination {
+                            destination.validate()?;
+                        }
+                        last_error = Some(error);
+                    }
                 }
             }
             Err(last_sftp_retry_error(last_error))
@@ -2441,7 +2522,7 @@ impl SftpService {
         let remote_path = remote_path.as_ref().to_string();
         let config = self.config.clone();
         let factory = self.session_factory();
-        self.run_operation("upload_file", async move {
+        self.run_controlled_operation(control.clone(), false, async move {
             if matches!(input, UploadInput::Path(_)) {
                 anyhow::ensure!(
                     tokio::fs::metadata(&local_path).await?.is_file(),
@@ -2458,11 +2539,13 @@ impl SftpService {
                 control.check_cancelled()?;
                 anyhow::ensure!(upload_state.retry_ready(), UploadRetryUnsafe);
                 let result = async {
-                    let session = factory
-                        .open_with_config(
+                    let session = await_sftp_request(
+                        &control,
+                        factory.open_with_config(
                             TransferParameters::new(&options, &config.sftp).client_config(),
-                        )
-                        .await?;
+                        ),
+                    )
+                    .await?;
                     let bytes = async {
                         upload_state.validate(&session.sftp, &control).await?;
                         if !target_prepared {
@@ -3186,6 +3269,8 @@ mod compatibility_tests;
 #[cfg(test)]
 mod copy_tests;
 #[cfg(test)]
+mod download_growth_tests;
+#[cfg(test)]
 mod download_retry_tests;
 mod download_source;
 #[cfg(test)]
@@ -3198,6 +3283,8 @@ mod filename_tests;
 mod listing_tests;
 #[cfg(test)]
 mod overwrite_tests;
+#[cfg(test)]
+mod upload_cancellation_tests;
 #[cfg(test)]
 mod upload_metadata_tests;
 #[cfg(test)]
@@ -3304,7 +3391,16 @@ where
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        tokio::fs::create_dir_all(parent).await?;
+        // Explicit destinations and promised directories pin the existing parent;
+        // losing that directory must fail rather than silently recreating it.
+        let tracked = path_options.download_runtime()?.tracks_directory(parent);
+        if tracked {
+            path_options
+                .download_runtime()?
+                .validate_ancestors(local_path)?;
+        } else {
+            tokio::fs::create_dir_all(parent).await?;
+        }
     }
     crate::download_path::writable_file_permissions(download_root, local_path)?;
     let mut remote = await_sftp_request(control, sftp.open_bytes(raw_path.clone())).await?;
@@ -3422,19 +3518,23 @@ where
                 .await
                 .inspect_err(|_| local_writes_ok = false)?;
             let final_metadata = await_sftp_request(control, remote.metadata()).await?;
+            let source_unchanged = remote_metadata
+                .size
+                .is_none_or(|size| final_metadata.size == Some(size))
+                && remote_metadata
+                    .mtime
+                    .is_none_or(|mtime| final_metadata.mtime == Some(mtime))
+                && final_metadata.size.is_none_or(|size| bytes == size);
+            // A fresh download reads the initial extent, so appending to a log
+            // does not invalidate bytes already received. A resumed download
+            // also contains an older prefix and retains the stricter contract.
             anyhow::ensure!(
                 final_metadata.file_type() == russh_sftp::protocol::FileType::File
-                    && remote_metadata
-                        .size
-                        .is_none_or(|size| final_metadata.size == Some(size))
-                    && remote_metadata
-                        .mtime
-                        .is_none_or(|mtime| final_metadata.mtime == Some(mtime))
-                    && final_metadata.size.is_none_or(|size| bytes == size),
+                    && (resume_offset == 0 || source_unchanged),
                 FileTransferEntryError::SourceChanged
             );
             await_sftp_request(control, remote.shutdown()).await?;
-            Ok::<_, anyhow::Error>(bytes)
+            Ok::<_, anyhow::Error>((bytes, source_unchanged))
         }
         .await;
         // Finish local writes even on error before committing a valid resume prefix or cleaning up.
@@ -3456,17 +3556,15 @@ where
         drop(local);
         let transfer_us = transfer_started.elapsed().as_micros() as u64;
         let commit_started = Instant::now();
-        let bytes = match result {
-            Ok(bytes) => {
+        let (bytes, source_unchanged) = match result {
+            Ok(outcome) => {
                 flushed?;
                 control.check_cancelled()?;
-                if promised {
-                    path_options
-                        .download_runtime()?
-                        .validate_ancestors(local_path)?;
-                }
+                path_options
+                    .download_runtime()?
+                    .validate_ancestors(local_path)?;
                 temporary.commit_async(download_root, local_path).await?;
-                bytes
+                outcome
             }
             Err(error) => {
                 let source_changed = matches!(
@@ -3500,9 +3598,9 @@ where
         );
         let mut runtime = path_options.download_runtime()?;
         runtime.completed(local_path, local_stamp, source)?;
-        if is_symlink {
+        if is_symlink || !source_unchanged {
             // Keep destination ownership, but never reuse content from a link
-            // whose referent may rotate without a size or timestamp change.
+            // whose referent may rotate, or a file that changed while reading.
             runtime.invalidate(local_path);
         }
         Ok(bytes)

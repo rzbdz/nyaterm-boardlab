@@ -632,6 +632,38 @@ impl RemoteFileService {
         self.list_dir_path(&RemoteFilePath::new(path.as_ref()))
     }
 
+    pub fn browse_directory(
+        &self,
+        path: &RemoteFilePath,
+        control: crate::sftp::SftpTransferControl,
+        sink: crate::file_browser::browse::BrowseSink,
+    ) -> anyhow::Result<()> {
+        use crate::file_browser::browse::BrowseEvent;
+        control.check_cancelled()?;
+        if self.backend()? == RemoteFileBackendKind::Sftp {
+            return self.sftp()?.browse_directory(path, control, sink);
+        }
+        let entries = self.list_dir_path(path)?;
+        control.check_cancelled()?;
+        let links = entries
+            .iter()
+            .filter(|entry| entry.is_symlink())
+            .map(|entry| (entry.identity_key(), entry.is_directory()))
+            .collect();
+        sink(BrowseEvent::Entries(entries));
+        sink(BrowseEvent::Links(links));
+        sink(BrowseEvent::Complete);
+        Ok(())
+    }
+
+    pub fn browse_parallelism(&self) -> usize {
+        if self.config.sftp.compatibility_mode {
+            1
+        } else {
+            2
+        }
+    }
+
     pub fn list_dir_path(&self, path: &RemoteFilePath) -> anyhow::Result<Vec<SftpFileEntry>> {
         match self.backend()? {
             RemoteFileBackendKind::Sftp => self.sftp()?.list_dir_path(path),
@@ -1078,7 +1110,13 @@ impl RemoteFileService {
                 ensure_supported_download_source(properties.file_type)?;
                 let bytes = self
                     .shell(kind)
-                    .exec_ok(shell::download_command(&remote_path), None)?;
+                    .exec_ok(shell::download_command(&remote_path, properties.size), None)?;
+                anyhow::ensure!(
+                    properties
+                        .size
+                        .is_none_or(|size| size == bytes.len() as u64),
+                    crate::file_browser::FileTransferEntryError::SourceChanged
+                );
                 crate::download_path::TransferDownload::write(download_root, &local_path, &bytes)?;
                 Ok(SftpTransferSummary {
                     retained_backups: Vec::new(),
@@ -1251,6 +1289,23 @@ impl RemoteFileService {
         }
     }
 
+    /// Explicit SFTP download; retain the destination authorization and never fall back to shell.
+    pub fn download_sftp_to_destination<F>(
+        &self,
+        remote_path: &str,
+        destination: crate::sftp::download_destination::SftpDownloadDestination,
+        control: SftpTransferControl,
+        options: SftpTransferOptions,
+        progress: F,
+    ) -> anyhow::Result<SftpTransferSummary>
+    where
+        F: FnMut(SftpTransferProgress) + Send + 'static,
+    {
+        control.check_cancelled()?;
+        self.sftp()?
+            .download_to_destination(remote_path, destination, control, options, progress)
+    }
+
     /// Explicit SFTP upload; no shell fallback can weaken exclusive-creation semantics.
     pub fn upload_sftp_file_with_overwrite_policy<F>(
         &self,
@@ -1264,10 +1319,9 @@ impl RemoteFileService {
     where
         F: FnMut(SftpTransferProgress) + Send + 'static,
     {
-        anyhow::ensure!(
-            self.backend()? == RemoteFileBackendKind::Sftp,
-            "File upload requires an SFTP backend"
-        );
+        // This API explicitly requires SFTP. Backend discovery would perform
+        // unrelated, non-cancellable directory/shell probes before the upload.
+        control.check_cancelled()?;
         self.sftp()?.upload_file_with_overwrite_policy(
             local_path,
             remote_path,
@@ -1291,10 +1345,7 @@ impl RemoteFileService {
     where
         F: FnMut(SftpTransferProgress) + Send + 'static,
     {
-        anyhow::ensure!(
-            self.backend()? == RemoteFileBackendKind::Sftp,
-            "File upload requires an SFTP backend"
-        );
+        control.check_cancelled()?;
         self.sftp()?.upload_source_with_overwrite_policy(
             source,
             remote_path,

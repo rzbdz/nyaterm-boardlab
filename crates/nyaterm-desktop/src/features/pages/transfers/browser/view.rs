@@ -7,12 +7,7 @@ use super::super::{
     normalized_transfer_browser_path, sort_header_cell, transfer_browser_entry_row,
     transfer_browser_parent_entry_row, transfer_browser_path_is_root, transfer_browser_table_width,
 };
-use super::helpers::{
-    compact_transfer_footer_button, compact_transfer_footer_button_active,
-    compact_transfer_toolbar_button, compact_transfer_toolbar_button_active,
-    compact_transfer_toolbar_button_enabled, compact_transfer_upload_menu_button,
-    transfer_toolbar_divider,
-};
+use super::helpers::{compact_transfer_footer_button, compact_transfer_footer_button_active};
 use gpui::{
     AnyElement, Context, IntoElement, KeyDownEvent, ListHorizontalSizingBehavior, MouseButton,
     MouseDownEvent, SharedString, div, prelude::*, px, rgb, rgba, svg, uniform_list,
@@ -99,7 +94,6 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
         }
 
         let can_transfer = availability == TransferBrowserAvailability::Browsable;
-        let local_backend = browser.local_backend;
         let tree_mode = browser.view_mode == nyaterm_core::TransferBrowserViewMode::Tree;
         let _selected = browser
             .selected_remote_path
@@ -116,7 +110,6 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
             direction: browser.sort_direction,
             resizing_column,
         };
-        let show_hidden_files = browser.show_hidden_files;
         let footer_stats = if tree_mode {
             let mut stats = TransferBrowserFooterStats {
                 selected_file_size: 0,
@@ -223,13 +216,13 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
         let current_browser_path = normalized_transfer_browser_path(&browser.path);
         let has_parent_entry =
             can_transfer && !transfer_browser_path_is_root(&current_browser_path);
-        let show_list_scrollbar = can_transfer && !browser.loading && !visible_entries.is_empty();
+        let show_list_scrollbar = can_transfer && !visible_entries.is_empty();
         let auto_sync_cwd = browser.auto_sync_cwd_enabled;
         let auto_cwd_tracking_available = can_transfer
             && browser.connection_id.is_some()
             && (browser.cwd_tracking.can_follow() || auto_sync_cwd);
         let external_drop_hover = browser.external_drop_hover;
-        let rows: AnyElement = if browser.loading {
+        let rows: AnyElement = if browser.loading && browser.all_entries.is_empty() {
             div()
                 .flex()
                 .flex_col()
@@ -421,133 +414,7 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                         .bg(section_header)
                         .flex()
                         .items_center()
-                        .child(
-                            div()
-                                .size_full()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(2.))
-                                .child(compact_transfer_toolbar_button(
-                                    palette,
-                                    "transfer-browser-new-file",
-                                    "icons/fe/new-file.svg",
-                                    t!("fileExplorer.newFile"),
-                                    cx.listener(|panel, _, window, cx| panel.with_app(cx, |this, cx| {
-                                        this.open_transfer_new_file_dialog(window, cx);
-                                    })),
-                                ))
-                                .child(compact_transfer_toolbar_button(
-                                    palette,
-                                    "transfer-browser-new-folder",
-                                    "icons/fe/new-folder.svg",
-                                    t!("fileExplorer.newFolder"),
-                                    cx.listener(|panel, _, window, cx| panel.with_app(cx, |this, cx| {
-                                        this.open_transfer_new_folder_dialog(window, cx);
-                                    })),
-                                ))
-                                .when(!local_backend, |toolbar| {
-                                    toolbar
-                                        .child(transfer_toolbar_divider(palette))
-                                        .child(compact_transfer_upload_menu_button(
-                                            palette,
-                                            format!("{} ({})", t!("fileExplorer.upload"), browser.upload_shortcut),
-                                            cx,
-                                        ))
-                                        .child(compact_transfer_toolbar_button_enabled(
-                                            palette,
-                                            "transfer-browser-download-selected",
-                                            "icons/fe/download.svg",
-                                            format!("{} ({})", t!("fileExplorer.downloadSelected"), browser.download_shortcut),
-                                            footer_stats.selected_item_count > 0,
-                                            cx.listener(|panel, _, window, cx| panel.with_app(cx, |this, cx| {
-                                                this.start_selected_sftp_download_jobs(window, cx);
-                                            })),
-                                        ))
-                                })
-                                .child(compact_transfer_toolbar_button_enabled(
-                                    palette,
-                                    "transfer-browser-delete-selected",
-                                    "icons/fe/delete.svg",
-                                    t!("fileExplorer.delete"),
-                                    footer_stats.selected_item_count > 0,
-                                    cx.listener(|panel, _, window, cx| panel.with_app(cx, |this, cx| {
-                                        this.open_selected_transfer_delete_dialog(window, cx);
-                                    })),
-                                ))
-                                .child(transfer_toolbar_divider(palette))
-                                .when(!tree_mode, |toolbar| {
-                                    toolbar.child(compact_transfer_toolbar_button(
-                                        palette,
-                                        "transfer-browser-go-up",
-                                        "icons/fe/up.svg",
-                                        t!("fileExplorer.goUp"),
-                                        cx.listener(|panel, _, window, cx| panel.with_app(cx, |this, cx| {
-                                            this.open_transfer_parent_directory(window, cx);
-                                        })),
-                                    ))
-                                })
-                                .child(compact_transfer_toolbar_button(
-                                    palette,
-                                    "transfer-browser-refresh",
-                                    "icons/fe/refresh.svg",
-                                    t!("fileExplorer.refresh"),
-                                    cx.listener(|panel, _, window, cx| panel.with_app(cx, |this, cx| {
-                                        this.refresh_transfer_browser(window, cx);
-                                    })),
-                                ))
-                                .when(tree_mode, |toolbar| {
-                                    toolbar.child(compact_transfer_toolbar_button(
-                                        palette,
-                                        "transfer-browser-reveal-tree-path",
-                                        "icons/fe/locate.svg",
-                                        t!("fileExplorer.revealCurrentPath"),
-                                        cx.listener(|panel, _, _, cx| panel.with_app(cx, |this, cx| {
-                                            this.reveal_transfer_tree_current_path(cx);
-                                        })),
-                                    ))
-                                })
-                                .child(transfer_toolbar_divider(palette))
-                                .child(compact_transfer_toolbar_button(
-                                    palette,
-                                    "transfer-browser-toggle-view-mode",
-                                    if tree_mode { "icons/view-list.svg" } else { "icons/view-tree.svg" },
-                                    if tree_mode {
-                                        t!("fileExplorer.switchToListView")
-                                    } else {
-                                        t!("fileExplorer.switchToTreeView")
-                                    },
-                                    cx.listener(|panel, _, _, cx| panel.with_app(cx, |this, cx| {
-                                        this.toggle_transfer_browser_view_mode(cx);
-                                    })),
-                                ))
-                                .when(!tree_mode, |toolbar| {
-                                    toolbar.child(compact_transfer_toolbar_button_active(
-                                        palette,
-                                        "transfer-browser-expand-search",
-                                        "icons/fe/search.svg",
-                                        t!("fileExplorer.search"),
-                                        search_active || search_expanded,
-                                        cx.listener(|panel, _, window, cx| panel.with_app(cx, |this, cx| {
-                                            this.focus_transfer_browser_search(None, window, cx);
-                                        })),
-                                    ))
-                                })
-                                .child(compact_transfer_toolbar_button_active(
-                                    palette,
-                                    "transfer-browser-toggle-hidden-files",
-                                    "icons/eye.svg",
-                                    if show_hidden_files {
-                                        t!("fileExplorer.hideHiddenFiles")
-                                    } else {
-                                        t!("fileExplorer.showHiddenFiles")
-                                    },
-                                    show_hidden_files,
-                                    cx.listener(|panel, _, _, cx| panel.with_app(cx, |this, cx| {
-                                        this.toggle_transfer_browser_hidden_files(cx);
-                                    })),
-                                )),
-                        )
+                        .child(super::toolbar::toolbar(panel, footer_stats.selected_item_count > 0, cx))
                         .when(search_expanded && !tree_mode, |toolbar| {
                             toolbar.child(
                                 nyaterm_ui::file_navigation::search_overlay(palette, div().h_full().min_w_0().flex_1().flex().children(search_input))
@@ -727,6 +594,8 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                             .gap_3()
                             .text_size(px(11.))
                             .text_color(rgb(palette.text_muted))
+                            .when(browser.loading, |this| this.child(format!("{} · {}", t!("fileExplorer.loading"), browser.all_entries.len())))
+                            .when_some(browser.error.as_ref(), |this, error| this.child(truncate_preview(error, 120)))
                             .when(
                                 !browser.loading
                                     && browser.error.is_none()

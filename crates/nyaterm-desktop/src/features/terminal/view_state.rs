@@ -10,7 +10,7 @@ use nyaterm_terminal_runtime::frame::OutputStreamSubscription;
 use super::state::TerminalFeatureState;
 use crate::models::TerminalFrameEvent;
 use crate::models::TerminalSelection;
-use crate::models::{TerminalFrameSession, TerminalViewState, append_terminal_ui_output_tail};
+use crate::models::{TerminalFrameSession, TerminalViewState};
 
 pub(in crate::features) struct TerminalSessionTransferBundle {
     entries: Vec<TerminalSessionTransferEntry>,
@@ -143,6 +143,7 @@ impl TerminalFeatureState {
         let entries = frames
             .into_iter()
             .map(|(session_id, frame)| {
+                self.cancel_pending_automatic_input(&session_id);
                 self.view.surfaces.remove(&session_id);
                 self.layout.session_surface_bounds.remove(&session_id);
                 self.layout
@@ -312,6 +313,7 @@ impl TerminalFeatureState {
     }
 
     pub(in crate::features) fn remove_frame_session(&mut self, session_id: &str) {
+        self.cancel_pending_automatic_input(session_id);
         self.editing.sessions.remove(session_id);
         self.view.views.remove(session_id);
         self.view
@@ -368,7 +370,7 @@ impl TerminalFeatureState {
             .expect("session view exists");
         // The UI screen mirrors geometry, not worker output. Keep the last
         // authoritative snapshot and revision until the worker appends the notice.
-        append_terminal_ui_output_tail(&mut view.output, text);
+        view.append_output(text);
         self.view
             .frame_pipeline
             .append_local_text(session_id.to_string(), text.to_string());
@@ -380,7 +382,7 @@ impl TerminalFeatureState {
         text: &str,
     ) {
         if let Some(view) = self.view.views.get_mut(session_id) {
-            append_terminal_ui_output_tail(&mut view.output, text);
+            view.append_output(text);
             self.view
                 .frame_pipeline
                 .append_local_text(session_id.to_string(), text.to_string());

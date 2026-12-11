@@ -7,6 +7,14 @@ use nyaterm_core::{
 };
 
 impl SettingsFeatureState {
+    pub(in crate::features) fn edit_action_layout(
+        &mut self,
+        surface: nyaterm_core::models::settings::action_layout::ActionSurface,
+        edit: nyaterm_core::models::settings::action_layout::LayoutEdit,
+    ) -> bool {
+        self.summary.action_layouts.edit(surface, edit)
+    }
+
     pub(in crate::features) fn mark_draft_domain_dirty(
         &mut self,
         domain: SettingsPersistenceDomain,
@@ -281,6 +289,9 @@ impl SettingsFeatureState {
     }
     pub(in crate::features) fn toggle_terminal_reconnect_restore_cwd(&mut self) {
         self.summary.terminal_reconnect_restore_cwd = !self.summary.terminal_reconnect_restore_cwd;
+    }
+    pub(in crate::features) fn toggle_terminal_duplicate_inherit_cwd(&mut self) {
+        self.summary.terminal_duplicate_inherit_cwd = !self.summary.terminal_duplicate_inherit_cwd;
     }
     pub(in crate::features) fn toggle_terminal_serial_reconnect_send_enter(&mut self) {
         self.summary.terminal_serial_reconnect_send_enter =

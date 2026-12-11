@@ -1,18 +1,22 @@
-use super::state::{FileTransferState, Progress, UploadJob};
+use super::state::{FileTransferState, Progress, TransferDirection, TransferJob};
 use gpui::AppContext;
 use nyaterm_core::capabilities::{CapabilityScope, CapabilitySession};
+use nyaterm_executor::blocking::BlockingJobScheduler;
 use nyaterm_mcp_protocol::ExecutionTarget;
 use nyaterm_mcp_protocol::transfers::TransferStatus;
+use std::sync::mpsc;
+use std::time::Duration;
 use tokio::sync::watch;
 
-fn job(target: ExecutionTarget) -> (UploadJob, watch::Sender<Option<Progress>>) {
+fn job(target: ExecutionTarget) -> (TransferJob, watch::Sender<Option<Progress>>) {
     let (sender, receiver) = watch::channel(None);
     (
-        UploadJob::new(
+        TransferJob::new(
             "job".into(),
             "owner".into(),
             "window".into(),
             target,
+            TransferDirection::Upload,
             receiver,
         ),
         sender,
@@ -130,17 +134,174 @@ fn bounded_admission_and_dropping_runtime_stop_background_file_work() {
     let control = upload.control.clone();
     let mut state = FileTransferState::default();
     state.jobs.insert("job".into(), upload);
-    assert!(state.check_capacity("owner", 1).is_err());
-    assert!(state.check_capacity("owner", 2).is_ok());
+    assert!(
+        state
+            .check_capacity("owner", TransferDirection::Upload, 1)
+            .is_err()
+    );
+    assert!(
+        state
+            .check_capacity("owner", TransferDirection::Upload, 2)
+            .is_ok()
+    );
     assert!(state.has_active());
     drop(state);
     assert!(control.is_cancelled());
+}
+
+#[test]
+fn expired_upload_reports_completion_before_removal_after_suspension() {
+    let (mut upload, _) = job(ExecutionTarget::Connection {
+        connection_id: "host".into(),
+    });
+    upload.finish(Ok(42));
+    let mut state = FileTransferState::default();
+    state.jobs.insert("job".into(), upload);
+    let resumed = std::time::Instant::now() + Duration::from_secs(601);
+    assert_eq!(state.refresh_at(&[], resumed), ["job"]);
+    assert!(!state.has_jobs());
+    assert!(state.refresh_at(&[], resumed).is_empty());
+}
+
+#[test]
+fn queued_upload_cancels_while_executor_is_busy_and_releases_admission() {
+    let executor = BlockingJobScheduler::with_limits(1, 4).unwrap();
+    let (started, ready) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let blocker = executor
+        .submit("busy", move |_| {
+            started.send(()).unwrap();
+            held.recv_timeout(Duration::from_secs(5)).unwrap();
+        })
+        .unwrap();
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (mut upload, _) = job(ExecutionTarget::Connection {
+        connection_id: "first-host".into(),
+    });
+    upload
+        .submit(&executor, || {
+            panic!("cancelled upload must not open a file or SSH connection")
+        })
+        .unwrap();
+    let mut state = FileTransferState::default();
+    state.jobs.insert("job".into(), upload);
+    state.cancel_owner("owner");
+    let upload = &state.jobs["job"];
+    assert_eq!(upload.result.status, TransferStatus::Cancelled);
+    assert_eq!(upload.result.error_code.as_deref(), Some("cancelled"));
+    assert!(
+        state
+            .check_capacity("owner", TransferDirection::Upload, 1)
+            .is_ok()
+    );
+    assert_eq!(state.refresh(&[]), ["job"]);
+    assert!(state.refresh(&[]).is_empty());
+    release.send(()).unwrap();
+    blocker.wait();
+
+    for host in ["first-host", "second-host"] {
+        let (mut next, _) = job(ExecutionTarget::Connection {
+            connection_id: host.into(),
+        });
+        next.submit(&executor, || Ok(42)).unwrap();
+        executor.submit("barrier", |_| {}).unwrap().wait();
+        // Status polling consumes the actual executor result; no separate GPUI
+        // completion task has to wake up before a slot becomes available.
+        next.refresh();
+        assert_eq!(next.result.status, TransferStatus::Completed);
+        assert_eq!(next.result.bytes_transferred, 42);
+    }
+    executor.shutdown();
+    assert_eq!(executor.metrics().panicked, 0);
+}
+
+#[test]
+fn running_upload_waits_for_cleanup_and_confirmed_success_wins_cancellation() {
+    for successful_close in [false, true] {
+        let executor = BlockingJobScheduler::with_limits(1, 2).unwrap();
+        let (mut upload, _) = job(ExecutionTarget::Connection {
+            connection_id: "host".into(),
+        });
+        let control = upload.control.clone();
+        let (started, ready) = mpsc::channel();
+        let (release, cleanup) = mpsc::channel();
+        upload
+            .submit(&executor, move || {
+                started.send(()).unwrap();
+                cleanup.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert!(control.is_cancelled());
+                if successful_close {
+                    Ok(42)
+                } else {
+                    Err("cancelled")
+                }
+            })
+            .unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        // No progress has arrived yet. Displayed `queued` must not be used as
+        // proof that a worker has not started touching the destination.
+        assert_eq!(upload.result.status, TransferStatus::Queued);
+        upload.cancel();
+        assert_eq!(upload.result.status, TransferStatus::Cancelling);
+        release.send(()).unwrap();
+        executor.submit("barrier", |_| {}).unwrap().wait();
+        upload.refresh();
+        assert_eq!(
+            upload.result.status,
+            if successful_close {
+                TransferStatus::Completed
+            } else {
+                TransferStatus::Cancelled
+            }
+        );
+        upload.cancel();
+        assert_eq!(
+            upload.result.bytes_transferred,
+            if successful_close { 42 } else { 0 }
+        );
+        executor.shutdown();
+    }
+}
+
+#[test]
+fn worker_panic_is_collected_by_status_polling_and_next_upload_runs() {
+    let executor = BlockingJobScheduler::with_limits(1, 2).unwrap();
+    let (mut upload, _) = job(ExecutionTarget::Connection {
+        connection_id: "host".into(),
+    });
+    upload
+        .submit(&executor, || panic!("test worker failure"))
+        .unwrap();
+    executor.submit("barrier", |_| {}).unwrap().wait();
+    upload.refresh();
+    assert_eq!(upload.result.status, TransferStatus::Failed);
+    assert_eq!(upload.result.error_code.as_deref(), Some("worker_failed"));
+    let (mut next, _) = job(ExecutionTarget::Connection {
+        connection_id: "other-host".into(),
+    });
+    next.submit(&executor, || Ok(1)).unwrap();
+    executor.submit("barrier", |_| {}).unwrap().wait();
+    next.cancel();
+    assert_eq!(next.result.status, TransferStatus::Completed);
+    assert!(!next.control.is_cancelled());
+    executor.shutdown();
 }
 
 #[gpui::test]
 fn upload_approval_shows_both_paths_cannot_grant_a_session_and_rechecks_scope(
     cx: &mut gpui::TestAppContext,
 ) {
+    assert_transfer_approval(cx, nyaterm_mcp_protocol::tool::SFTP_UPLOAD);
+}
+
+#[gpui::test]
+fn download_approval_shows_both_paths_cannot_grant_a_session_and_rechecks_scope(
+    cx: &mut gpui::TestAppContext,
+) {
+    assert_transfer_approval(cx, nyaterm_mcp_protocol::tool::SFTP_DOWNLOAD);
+}
+
+fn assert_transfer_approval(cx: &mut gpui::TestAppContext, tool_name: &str) {
     use crate::features::capability_runtime::{
         CapabilityApprovalOutcome, CapabilityCaller, CapabilityRequest,
     };
@@ -148,12 +309,11 @@ fn upload_approval_shows_both_paths_cannot_grant_a_session_and_rechecks_scope(
     use crate::test_support::TestConfigDir;
     use nyaterm_core::AiPermissionMode;
     use nyaterm_core::capabilities::AgentApprovalDecision;
-    use nyaterm_mcp_protocol::tool;
     use serde_json::json;
     use tokio_util::sync::CancellationToken;
 
     cx.executor().allow_parking();
-    let directory = TestConfigDir::new("nyaterm-mcp-upload-approval");
+    let directory = TestConfigDir::new(&format!("nyaterm-mcp-{tool_name}-approval"));
     let app = app_with_visible_local_session(cx, directory.path(), "s");
     let mut receiver = cx.update_entity(&app, |app, cx| {
         let generation = app.mcp.enable_public_for_test();
@@ -163,12 +323,12 @@ fn upload_approval_shows_both_paths_cannot_grant_a_session_and_rechecks_scope(
             extended_results: true,
             resolved_session_id: None,
             connection_id: "owner".into(),
-            request_id: "upload".into(),
+            request_id: "transfer".into(),
             generation,
             client: "fixture".into(),
             permission_mode: AiPermissionMode::Auto,
             scope: CapabilityScope::AllSessions,
-            tool: tool::SFTP_UPLOAD.into(),
+            tool: tool_name.into(),
             arguments: json!({"sessionId":"s","localPath":"C:\\build\\app.jar","remotePath":"/srv/app.jar","overwrite":true}),
             cancellation: CancellationToken::new(),
             approved: false,
@@ -186,10 +346,10 @@ fn upload_approval_shows_both_paths_cannot_grant_a_session_and_rechecks_scope(
         let CapabilityApprovalOutcome::Dispatch(mut approved) = app
             .mcp
             .capabilities
-            .decide_approval("upload", AgentApprovalDecision::AllowOnce)
+            .decide_approval("transfer", AgentApprovalDecision::AllowOnce)
             .unwrap()
         else {
-            panic!("approved upload");
+            panic!("approved transfer");
         };
         // Even a fully permitted embedded Agent remains limited to its remote scope.
         let credential = app
@@ -223,12 +383,12 @@ fn upload_approval_shows_both_paths_cannot_grant_a_session_and_rechecks_scope(
             extended_results: true,
             resolved_session_id: None,
             connection_id: "owner".into(),
-            request_id: "upload".into(),
+            request_id: "transfer".into(),
             generation: public_generation,
             client: "fixture".into(),
             permission_mode: AiPermissionMode::Auto,
             scope: CapabilityScope::explicit(["outside".into()], None),
-            tool: tool::SFTP_UPLOAD.into(),
+            tool: tool_name.into(),
             arguments,
             cancellation: CancellationToken::new(),
             approved: true,
@@ -247,4 +407,53 @@ fn upload_approval_shows_both_paths_cannot_grant_a_session_and_rechecks_scope(
     let cleanup = cx.update_entity(&app, |app, cx| app.shutdown_blocking_jobs(cx));
     cx.foreground_executor().block_test(cleanup);
     cx.run_until_parked();
+}
+
+#[test]
+fn upload_and_download_have_independent_concurrency_but_shared_retention_limits() {
+    let target = ExecutionTarget::Connection {
+        connection_id: "host".into(),
+    };
+    let (upload, _) = job(target.clone());
+    let (mut download, _) = job(target.clone());
+    download.direction = TransferDirection::Download;
+    let mut state = FileTransferState::default();
+    state.jobs.insert("upload".into(), upload);
+    assert!(
+        state
+            .check_capacity("owner", TransferDirection::Upload, 1)
+            .is_err()
+    );
+    assert!(
+        state
+            .check_capacity("owner", TransferDirection::Download, 1)
+            .is_ok()
+    );
+    state.jobs.insert("download".into(), download);
+    assert!(
+        state
+            .check_capacity("owner", TransferDirection::Download, 1)
+            .is_err()
+    );
+    state.jobs.get_mut("download").unwrap().finish(Ok(10));
+    assert!(
+        state
+            .check_capacity("owner", TransferDirection::Download, 1)
+            .is_ok()
+    );
+    for i in 2..32 {
+        let (mut completed, _) = job(target.clone());
+        completed.finish(Ok(1));
+        state.jobs.insert(i.to_string(), completed);
+    }
+    assert!(
+        state
+            .check_capacity("owner", TransferDirection::Download, 1)
+            .is_err()
+    );
+    assert!(
+        state
+            .check_capacity("other", TransferDirection::Download, 1)
+            .is_ok()
+    );
 }

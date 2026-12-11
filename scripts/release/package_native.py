@@ -23,6 +23,7 @@ from pathlib import Path
 import prepare_conpty
 import linux_appimage
 import linux_icons
+import macos_bundle
 import spice_associations
 import windows_msi
 import windows_portable
@@ -43,6 +44,8 @@ CONPTY_LICENSE = Path(__file__).with_name("conpty-license.txt")
 
 
 def helper_bins(target: str) -> tuple[str, ...]:
+    if target.endswith("-apple-darwin"):
+        return tuple(macos_bundle.LAYOUT["helper_binaries"])
     return HELPER_BINS
 
 
@@ -357,7 +360,12 @@ def copy_android_resources(destination: Path, target: str) -> list[Path]:
 def copy_release_documents(destination: Path, version: str) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     completion_licenses = ROOT_DIR / "crates/nyaterm-core/assets/completion"
-    documents = [LICENSE_PATH, completion_licenses / "NOTICE.txt", completion_licenses / "LICENSE.carapace", completion_licenses / "LICENSE.nucleo"]
+    documents = [
+        LICENSE_PATH,
+        completion_licenses / "NOTICE.txt",
+        completion_licenses / "LICENSE.carapace",
+        completion_licenses / "LICENSE.nucleo",
+    ]
     (destination / "LICENSE").write_text("\n\n".join(path.read_text(encoding="utf-8") for path in documents), encoding="utf-8")
     (destination / "VERSION").write_text(f"{version}\n", encoding="utf-8")
 
@@ -610,7 +618,7 @@ def create_macos_packages(
     resources_dir = bundle / "Contents" / "Resources"
     macos_dir.mkdir(parents=True)
     resources_dir.mkdir(parents=True)
-    app_binary = macos_dir / "NyaTerm"
+    app_binary = macos_dir / macos_bundle.LAYOUT["executable"]
     shutil.copy2(binary, app_binary)
     make_executable(app_binary)
     helper_binaries = copy_helpers(macos_dir, info.target)
@@ -621,7 +629,7 @@ def create_macos_packages(
     plist = {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleDisplayName": identity.display_name,
-        "CFBundleExecutable": "NyaTerm",
+        "CFBundleExecutable": macos_bundle.LAYOUT["executable"],
         "CFBundleIconFile": "icon.icns",
         "CFBundleIdentifier": identity.macos_identifier,
         "CFBundleInfoDictionaryVersion": "6.0",

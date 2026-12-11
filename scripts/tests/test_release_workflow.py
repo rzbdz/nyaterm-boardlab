@@ -30,6 +30,20 @@ def gate(job: str, values: dict[str, object]) -> bool:
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
+    def test_packaged_macos_archive_runs_the_updater_validation(self) -> None:
+        package = WORKFLOW.with_name("native-package.yml").read_text(encoding="utf-8")
+        validation = re.search(
+            r"      - name: Test macOS updater against packaged archive\n(.*?)(?=      - name:)",
+            package, re.S,
+        ).group(1)
+        self.assertIn("if: runner.os == 'macOS'", validation)
+        self.assertIn('export NYATERM_TEST_MACOS_ARCHIVE=', validation)
+        self.assertIn('NyaTerm_${ARTIFACT_VERSION}_macos_${arch}.app.tar.gz', validation)
+        self.assertIn(
+            "cargo test -p nyaterm-updater --lib --locked macos_release_archive_validation -- --ignored",
+            validation,
+        )
+
     def test_packaged_portable_zip_runs_the_updater_round_trip_test(self) -> None:
         package = WORKFLOW.with_name("native-package.yml").read_text(encoding="utf-8")
         validation = re.search(
@@ -151,6 +165,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
         installer = (WORKFLOW.parents[2] / "scripts/ci/install-docker-buildx.sh").read_text()
         self.assertIn("sha256sum --check --strict", installer)
         self.assertIn("/usr/local/lib/docker/cli-plugins/docker-buildx", installer)
+
+    def test_focal_builds_and_signs_both_native_architectures(self):
+        focal = WORKFLOW.with_name("linux-focal.yml").read_text()
+        self.assertIn("target: x86_64-unknown-linux-gnu", focal)
+        self.assertIn("target: aarch64-unknown-linux-gnu", focal)
+        self.assertIn("ubuntu-24.04-arm", focal)
+        self.assertIn('"ARM64", "nyaterm-arm64"', focal)
+        self.assertIn("--target ${{ matrix.target }} --variant glibc231", focal)
+        for prefix in ("NyaTerm-linux-", "provenance-linux-"):
+            self.assertIn(prefix + "${{ matrix.arch }}-glibc231", focal)
+        for arch in ("x64", "arm64"):
+            self.assertIn('"dist-release/NyaTerm_${VERSION}_linux_' + arch + '_glibc231.deb"', jobs()["prepare_release"])
 
     def test_signing_job_has_no_publication_commands(self) -> None:
         preparation = jobs()["prepare_release"]

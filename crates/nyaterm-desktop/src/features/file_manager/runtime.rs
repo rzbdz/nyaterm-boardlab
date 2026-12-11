@@ -8,6 +8,7 @@ use crate::features::text_inputs::TextInputSetup;
 use crate::features::transfers::file_operations::{
     FileMutation, FileMutationIntent, FileTransferOperation,
 };
+use crate::features::view_widgets::dialogs::ConfirmationOptions;
 use gpui::{Context, Window, prelude::*};
 use nyaterm_files::file_browser::{FileBrowserBackendKind, FileBrowserService};
 use nyaterm_files::sftp::RemoteFilePath;
@@ -92,6 +93,21 @@ impl NyaTermApp {
                 return;
             }
         };
+        if matches!(service, FileBrowserService::Remote(_)) {
+            self.browse_file_manager_pane(
+                workspace,
+                super::browse_runtime::PaneBrowseRequest {
+                    pane: pane_id,
+                    endpoint,
+                    generation,
+                    path,
+                    baseline: snapshot,
+                },
+                service,
+                cx,
+            );
+            return;
+        }
         let task = self.blocking_jobs.submit_task("file-manager-list", {
             let path = path.clone();
             move |_| {
@@ -281,7 +297,11 @@ impl NyaTermApp {
         let Some(workspace) = self.file_manager.workspace(&manager_id) else {
             return;
         };
+        let endpoint = workspace.read(cx).pane(pane_id).endpoint.clone();
         let path = workspace.read(cx).pane(pane_id).path.clone();
+        self.transfer
+            .directory_browser
+            .invalidate_path(&endpoint, &path);
         if path.display_path.is_empty() {
             self.navigate_file_manager_home(manager_id, pane_id, cx);
         } else {
@@ -295,6 +315,9 @@ impl NyaTermApp {
         path: &RemoteFilePath,
         cx: &mut Context<Self>,
     ) {
+        self.transfer
+            .directory_browser
+            .invalidate_endpoint(endpoint);
         // A mutation can affect a completion's parent even when the pane is
         // currently displaying another directory. Invalidate editor caches too.
         for workspace in self.file_manager.all_workspaces() {
@@ -448,7 +471,7 @@ impl NyaTermApp {
                 t!("fileExplorer.delete").to_string(),
                 t!("fileManager.deleteConfirm", count = count).to_string(),
                 t!("fileExplorer.delete").to_string(),
-                true,
+                ConfirmationOptions::default_action(true),
                 move |app, _, cx| {
                     for entry in &selection.entries {
                         app.submit_file_mutation(
