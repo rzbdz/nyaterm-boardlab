@@ -516,7 +516,12 @@ impl ActivityBarLayoutState {
                 .map(|index| index + 1)
                 .unwrap_or(entries.len());
             entries.insert(insert_at, id.into());
-            self.hide_entry(id);
+            // The serial panel ships in the default bar (it is where a port is
+            // shared with boardlab), so an existing layout gains it visible;
+            // the other optional tools stay opt-in.
+            if id != "serialPorts" {
+                self.hide_entry(id);
+            }
         }
     }
 
