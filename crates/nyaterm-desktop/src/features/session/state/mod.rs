@@ -110,6 +110,13 @@ impl SessionFeatureState {
         self.take_shutdown()();
     }
 
+    /// The starts waiting to run, for tests in sibling feature modules (the
+    /// `start` field is `pub(super)`, so they cannot reach it directly).
+    #[cfg(test)]
+    pub(in crate::features) fn pending_start_count(&self) -> usize {
+        self.start.pending_count()
+    }
+
     pub(in crate::features) fn take_shutdown(&mut self) -> impl FnOnce() + Send + 'static {
         // Reject late worker results so their pending-session guards clean up
         // before the background shutdown barrier, even if the window is gone.

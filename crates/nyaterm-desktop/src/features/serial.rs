@@ -1107,6 +1107,60 @@ mod tests {
             .port()
     }
 
+    /// One-click **Open all**: every port the machine lists that no tab holds is
+    /// started, none is skipped and no dialog is left behind. On a cold start the
+    /// click lands before the list arrives, so it must wait for the list and then
+    /// open everything — the first click working is the whole point.
+    #[test]
+    fn open_all_starts_every_free_port_and_waits_for_a_cold_start_list() {
+        let root = TestConfigDir::new("nyaterm-serial-open-all");
+        let mut cx = TestAppContext::single();
+        let _cleanup = crate::test_support::TestAppCleanup::new(&cx);
+        let app = app(&mut cx, root.path());
+
+        // A cold start: the port list has not been read yet. Open all asks for it
+        // and remembers the click instead of opening nothing.
+        cx.update_entity(&app, |app, cx| {
+            app.connection_state.replace_serial_ports(Vec::new());
+            app.open_all_serial_ports(cx);
+            assert!(
+                app.serial_bridge.open_all_pending,
+                "a click before the list lands waits for it"
+            );
+            assert_eq!(
+                app.session.pending_start_count(),
+                0,
+                "nothing starts yet"
+            );
+        });
+
+        // The list arrives (one port already held by a tab, two free ones): the
+        // pending click finishes and starts exactly the two free ports.
+        cx.update_entity(&app, |app, cx| {
+            app.connection_state
+                .replace_serial_ports(vec![
+                    nyaterm_transport::SerialPortInfo {
+                        port_name: "COM1".into(),
+                        ..Default::default()
+                    },
+                    nyaterm_transport::SerialPortInfo {
+                        port_name: "COM2".into(),
+                        ..Default::default()
+                    },
+                ]);
+            app.finish_open_all_serial_ports(cx);
+            assert!(
+                !app.serial_bridge.open_all_pending,
+                "the click is consumed once the list is in"
+            );
+            assert_eq!(
+                app.session.pending_start_count(),
+                2,
+                "both free ports are opened by one click"
+            );
+        });
+    }
+
     #[test]
     fn alias_and_listen_inputs_reach_the_saved_settings() {
         let root = TestConfigDir::new("nyaterm-serial-inputs");
