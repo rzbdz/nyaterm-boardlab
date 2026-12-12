@@ -578,6 +578,13 @@ impl NyaTermApp {
         app.ensure_serial_presence_pump_running(cx);
         // Serial tabs are brought back after a device goes away by themselves:
         // ask for the port list once so the automatic reconnect has identities.
+        //
+        // Not in a test build: the enumeration runs on a background worker, and a
+        // test that installs its own loader (or drives the connect dialog) must
+        // see only the result it supplied — a second, real enumeration landing
+        // later would clear the dialog's error and flip its `loading` state under
+        // the test. Production always enumerates here.
+        #[cfg(not(test))]
         app.request_connection_serial_ports_refresh(cx);
         app.start_fork_update_check(cx);
         // The cached settings panel starts on General, even before navigation
