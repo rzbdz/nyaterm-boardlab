@@ -26,6 +26,9 @@ tracing.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+# A real pseudo-terminal for the end-to-end sharing test (Linux only), so the OS
+# open is real and the device is opened exactly once.
+libc = "0.2"
 reqwest = { workspace = true, features = ["json", "stream", "blocking"] }
 serialport.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "rt", "time", "macros", "test-util"] }
