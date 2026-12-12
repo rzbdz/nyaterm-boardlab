@@ -8020,6 +8020,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "nyaterm-core",
  "nyaterm-transport",
  "reqwest 0.13.5",
