@@ -3,6 +3,8 @@
 name: Serial GUI test check (temporary)
 
 on:
+  push:
+    branches: [fix/serial-bridge-followups]
   workflow_dispatch: {}
 
 permissions:
