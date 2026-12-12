@@ -27,6 +27,23 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      # A dispatch that leaves the `ref` input at its default builds `main`, not
+      # the branch the caller meant; the run still reports the caller's ref as its
+      # head, so a wrong-source package can ship mislabeled. Fail loudly instead:
+      # the resolved commit must be what `inputs.ref` names.
+      - name: Verify the build is of the requested ref
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          git fetch --no-tags --depth=1 origin "$REQUESTED_REF"
+          expected="$(git rev-parse FETCH_HEAD)"
+          echo "requested=$REQUESTED_REF expected=$expected actual=$actual"
+          test "$actual" = "$expected" || {
+            echo "::error::checkout $actual is not $REQUESTED_REF ($expected) — the ref input likely fell back to its default"
+            exit 1
+          }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
