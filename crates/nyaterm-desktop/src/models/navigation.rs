@@ -924,6 +924,7 @@ mod tests {
                 "dockerManager",
                 "portsManager",
                 "servicesManager",
+                "serialPorts",
             ]
         );
     }
@@ -1108,7 +1109,13 @@ mod tests {
         layout.ensure_host_tool_entries();
         assert_eq!(
             layout.right_top,
-            ["dockerManager", "portsManager", "servicesManager", "after"]
+            [
+                "dockerManager",
+                "portsManager",
+                "servicesManager",
+                "serialPorts",
+                "after"
+            ]
         );
         assert_eq!(
             layout.left_top,
@@ -1157,7 +1164,7 @@ mod tests {
             ["portsManager", "futureEntry", "networktools"]
         );
         assert_eq!(layout.right_bottom, ["servicesManager"]);
-        assert!(layout.right_top.is_empty());
+        assert_eq!(layout.right_top, ["serialPorts"]);
         assert_eq!(
             layout.hidden_items,
             ["servicesManager", "futureEntry", "networktools"]
@@ -1178,13 +1185,21 @@ mod tests {
             show_labels: false,
         };
         layout.ensure_host_tool_entries();
-        assert_eq!(layout.right_top, ["portsManager", "servicesManager"]);
+        assert_eq!(
+            layout.right_top,
+            ["portsManager", "servicesManager", "serialPorts"]
+        );
         assert_eq!(layout.left_top, ["networktools"]);
         assert_eq!(
             layout.hidden_items,
             ["portsManager", "servicesManager", "networktools"]
         );
         assert_eq!(layout.first_panel_on_side(PanelSide::Left), None);
-        assert_eq!(layout.first_panel_on_side(PanelSide::Right), None);
+        // The serial panel ships visible by default, so it is the first visible
+        // right-side panel in an otherwise-hidden default bar.
+        assert_eq!(
+            layout.first_panel_on_side(PanelSide::Right),
+            Some(NavItem::SerialPorts)
+        );
     }
 }
