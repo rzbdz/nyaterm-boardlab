@@ -314,5 +314,22 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(workflow=filename):
                 self.assertIn("fetch-depth: 0", checkout)
 
+    def test_fork_portable_workflow_publishes_release_only_on_tags(self) -> None:
+        portable = WORKFLOW.with_name("windows-portable.yml").read_text(encoding="utf-8")
+        parts = re.split(r"^  ([a-z_][a-z_0-9]*):\s*$", portable, flags=re.M)
+        fork_jobs = dict(zip(parts[1::2], parts[2::2]))
+        self.assertIn("tags:\n      - 'v*'", portable.split("jobs:", 1)[0])
+        package = fork_jobs["package"]
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", package)
+        self.assertIn("sha256sum \"$portable\" > SHA256SUMS", package)
+        release = fork_jobs["release"]
+        self.assertIn("needs: package", release)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", release)
+        self.assertIn("contents: write", release)
+        self.assertIn("gh release create", release)
+        self.assertIn("gh release upload", release)
+        self.assertIn("SHA256SUMS", release)
+        self.assertNotIn("gh release create", package)
+
 if __name__ == "__main__":
     unittest.main()
