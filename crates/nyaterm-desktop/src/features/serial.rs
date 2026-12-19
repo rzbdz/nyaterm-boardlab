@@ -92,6 +92,9 @@ pub(crate) struct SerialBridgeFeatureState {
     error: Option<String>,
     /// The last presence read, so a repaint only happens when it changed.
     presence: std::collections::HashMap<String, Vec<PresenceEntry>>,
+    /// The last UPnP status seen by the presence pump, so the panel repaints
+    /// when the supervisor's state changes.
+    last_upnp: Option<nyaterm_serial_bridge::upnp::UpnpStatus>,
     pump: Option<gpui::Task<()>>,
     /// When the panel last asked the machine for its ports; enumeration opens
     /// device handles, so a render must not trigger one per frame.
@@ -109,6 +112,7 @@ impl SerialBridgeFeatureState {
             running: None,
             error: None,
             presence: std::collections::HashMap::new(),
+            last_upnp: None,
             pump: None,
             ports_refreshed_at: None,
             open_all_pending: false,
@@ -333,6 +337,11 @@ impl NyaTermApp {
                     .update(cx, |this, cx| {
                         let presence = this.serial_bridge.presence();
                         let mut changed = this.serial_bridge.set_presence(presence);
+                        let upnp = this.serial_bridge.upnp_status();
+                        if this.serial_bridge.last_upnp != upnp {
+                            this.serial_bridge.last_upnp = upnp;
+                            changed = true;
+                        }
                         // Renames a remote side asked for (`PUT /v1/aliases`, e.g.
                         // boardlab renaming a board): the desktop owns the setting,
                         // so apply and save them here. The bridge has already
