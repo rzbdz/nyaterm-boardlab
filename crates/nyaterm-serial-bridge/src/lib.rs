@@ -235,10 +235,23 @@ pub async fn start(hub: SerialHub, bind: BridgeBind) -> std::io::Result<SerialBr
         let status_slot = Arc::clone(&upnp_status);
         let stop_flag = Arc::clone(&upnp_stop);
         let policy = upnp_policy.clone();
-        tokio::task::spawn_blocking(move || {
-            run_upnp_supervisor(policy, status_slot, stop_flag);
-            let _ = done_tx.try_send(());
-        });
+        // A plain thread rather than `spawn_blocking`: a router call can take
+        // seconds, and dropping the bridge's runtime must not wait for it (the
+        // desktop stops the bridge on the UI thread). The thread is detached;
+        // `stop` waits for it only as long as it is quick to finish.
+        let spawned = std::thread::Builder::new()
+            .name("nyaterm-upnp".to_string())
+            .spawn(move || {
+                run_upnp_supervisor(policy, status_slot, stop_flag);
+                let _ = done_tx.try_send(());
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "could not start the UPnP supervisor thread");
+            if let Ok(mut status) = upnp_status.lock() {
+                status.state = "retrying".to_string();
+                status.detail = format!("起不了 UPnP 线程（桥照常工作）：{error}");
+            }
+        }
     } else {
         let _ = done_tx.try_send(());
     }
