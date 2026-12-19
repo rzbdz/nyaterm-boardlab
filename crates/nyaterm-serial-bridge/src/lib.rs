@@ -411,7 +411,7 @@ impl Service {
         match (request.method(), segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => Ok(self.health()),
             (&Method::GET, ["v1", "hosts"]) => Ok(self.hosts()),
-            (&Method::GET, ["v1", "ports"]) => Ok(self.ports(&bind)),
+            (&Method::GET, ["v1", "ports"]) => Ok(self.ports(bind.clone()).await),
             (&Method::GET, ["v1", "ports", port, "console"]) => {
                 self.console(request, port, query.contains("history=1"), &bind)
                     .await
@@ -602,7 +602,7 @@ impl Service {
         )
     }
 
-    fn ports(&self, bind: &BridgeBind) -> Response<Body> {
+    async fn ports(&self, bind: BridgeBind) -> Response<Body> {
         let known: HashMap<String, _> = self
             .hub
             .states()
@@ -610,10 +610,19 @@ impl Service {
             .map(|state| (state.port_name.clone(), state))
             .collect();
         // Enumerate the machine, not only the ports already open: a lab lists its
-        // boards before anyone attaches.
+        // boards before anyone attaches. Enumeration touches the OS device stack
+        // (slow on Windows when a USB adapter is unplugging), so it runs on the
+        // blocking pool rather than on the bridge's request runtime, where it
+        // would stall every console stream and health check until it finished.
+        let listed = tokio::task::spawn_blocking(|| {
+            nyaterm_transport::SessionManager::new()
+                .list_serial_ports()
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default();
         let mut ports = Vec::new();
-        let manager = nyaterm_transport::SessionManager::new();
-        for info in manager.list_serial_ports().unwrap_or_default() {
+        for info in listed {
             let state = known.get(&info.port_name);
             ports.push(serde_json::json!({
                 "id": info.port_name,
