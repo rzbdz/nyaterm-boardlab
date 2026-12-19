@@ -287,7 +287,19 @@ impl UpnpOrchestrator {
     pub fn new(
         policy: UpnpPolicy,
         backend: Box<dyn UpnpBackend>,
-        probe: impl FnOnce() -> Option<HostNetwork>,
+        probe: impl FnOnce() -> Option<HostNetwork> + 'static,
+    ) -> Self {
+        Self::with_probe(policy, backend, Some(Box::new(probe)))
+    }
+
+    /// [`UpnpOrchestrator::new`] with the probe optional: a test that only cares
+    /// whether the router is called can leave it out, and a backend that cannot
+    /// map never needs it. This is the probe `new` uses — either way the probe
+    /// runs at most once, here on the supervisor thread.
+    pub fn with_probe(
+        policy: UpnpPolicy,
+        backend: Box<dyn UpnpBackend>,
+        probe: Option<Box<dyn FnOnce() -> Option<HostNetwork> + 'static>>,
     ) -> Self {
         let mut status = UpnpStatus::new(&policy, backend.as_ref());
         let decision = if !policy.enabled {
@@ -297,6 +309,8 @@ impl UpnpOrchestrator {
             // backend, so this decision does not need a router probe.
             MappingDecision::LoopbackOnly
         } else if !backend.supported() {
+            // No backend can act on the answer, so do not spend a probe (which
+            // is a PowerShell call on Windows) on it.
             MappingDecision::Unknown {
                 reason: format!(
                     "{} 上还没有自动 UPnP 端口映射；可在路由器上手动映射 TCP {} 端口到本机",
@@ -304,7 +318,11 @@ impl UpnpOrchestrator {
                 ),
             }
         } else {
-            decide(true, policy.bind_addr, probe())
+            decide(
+                true,
+                policy.bind_addr,
+                probe.and_then(|probe| probe()),
+            )
         };
         match &decision {
             MappingDecision::Disabled => {
