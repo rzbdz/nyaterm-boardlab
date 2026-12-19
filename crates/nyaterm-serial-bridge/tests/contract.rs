@@ -31,6 +31,7 @@ struct MemShared {
     incoming: Mutex<std::collections::VecDeque<u8>>,
     written: Mutex<Vec<u8>>,
     ready: Condvar,
+    broken: std::sync::atomic::AtomicBool,
 }
 
 impl MemPort {
@@ -45,12 +46,22 @@ impl MemPort {
     fn written(&self) -> Vec<u8> {
         self.shared.written.lock().unwrap().clone()
     }
+    /// Make the next read fail, as an unplugged adapter does.
+    fn break_device(&self) {
+        self.shared
+            .broken
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.shared.ready.notify_all();
+    }
 }
 
 impl std::io::Read for MemPort {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let mut incoming = self.shared.incoming.lock().unwrap();
         while incoming.is_empty() {
+            if self.shared.broken.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(std::io::Error::other("adapter unplugged"));
+            }
             let (guard, timeout) = self
                 .shared
                 .ready
@@ -58,6 +69,9 @@ impl std::io::Read for MemPort {
                 .unwrap();
             incoming = guard;
             if timeout.timed_out() && incoming.is_empty() {
+                if self.shared.broken.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(std::io::Error::other("adapter unplugged"));
+                }
                 return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
             }
         }
@@ -226,6 +240,51 @@ fn health_names_the_service_and_its_port_count() {
     assert!(body.contains("\"ok\":true"), "{body}");
     assert!(body.contains("\"service\":\"nyaterm-serial-bridge\""), "{body}");
     assert!(body.contains("\"ports\""), "{body}");
+    // The lab contract (§3.5) counts hosts too: this service fronts one machine.
+    assert!(body.contains("\"hosts\":1"), "{body}");
+}
+
+/// The lab contract (§3) sends the token as `X-Console-Token`, not
+/// `Authorization: Bearer` (which the desktop's own tooling uses); both work.
+#[test]
+fn the_console_token_header_is_accepted_and_a_wrong_one_refused() {
+    let (hub, _device) = mem_hub();
+    let mut bind = bind(None);
+    bind.token = "lab-secret".to_string();
+    let (endpoint, _host) = start(hub, bind);
+    let client = blocking_client();
+    let url = format!("{}/v1/health", endpoint_url(endpoint));
+    assert_eq!(client.get(&url).send().unwrap().status().as_u16(), 401);
+    assert_eq!(
+        client
+            .get(&url)
+            .header("X-Console-Token", "wrong")
+            .send()
+            .unwrap()
+            .status()
+            .as_u16(),
+        401
+    );
+    assert_eq!(
+        client
+            .get(&url)
+            .header("X-Console-Token", "lab-secret")
+            .send()
+            .unwrap()
+            .status()
+            .as_u16(),
+        200
+    );
+    assert_eq!(
+        client
+            .get(&url)
+            .bearer_auth("lab-secret")
+            .send()
+            .unwrap()
+            .status()
+            .as_u16(),
+        200
+    );
 }
 
 /// The lab's whole point: one holder of the device, every reader shares it. A
@@ -313,6 +372,8 @@ fn ports_lists_the_machines_ports_and_why_one_is_unusable() {
         assert!(port.get("id").is_some(), "every port has an id: {port}");
         assert!(port.get("state").is_some(), "every port says its state: {port}");
         assert!(port.get("uid").is_some(), "every port carries its identity: {port}");
+        assert!(port.get("usb").is_some(), "every port carries the contract's usb field: {port}");
+        assert!(port.get("note").is_some(), "every port carries note: {port}");
     }
 }
 
@@ -386,6 +447,43 @@ fn a_rename_from_the_far_side_is_queued_for_the_desktop() {
         queued = host.take_alias_requests();
     }
     assert_eq!(queued, vec![("MEM0".to_string(), "bench-a".to_string())]);
+}
+
+/// The lab contract (§3.3): when the port goes away the console sends one last
+/// `{"t":"lost",...}` line and closes; the stream must not hang open.
+#[test]
+fn a_console_stream_sends_lost_and_ends_when_the_device_goes_away() {
+    let (hub, device) = mem_hub();
+    let (endpoint, _host) = start(hub, bind(None));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let response = reqwest::Client::new()
+            .get(format!("{}/v1/ports/MEM0/console", endpoint_url(endpoint)))
+            .send()
+            .await
+            .expect("console opens");
+        assert_eq!(response.status(), 200);
+        let mut stream = response.bytes_stream();
+        let hello = stream.next().await.expect("hello").expect("chunk");
+        assert!(String::from_utf8_lossy(&hello).contains("\"t\":\"hello\""));
+        device.feed(b"before\r\n");
+        device.break_device();
+        let mut seen = String::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let ended = loop {
+            match tokio::time::timeout_at(deadline, stream.next()).await {
+                Ok(Some(Ok(chunk))) => seen.push_str(&String::from_utf8_lossy(&chunk)),
+                Ok(Some(Err(_))) => break true,
+                Ok(None) => break true,
+                Err(_) => break false,
+            }
+        };
+        assert!(seen.contains("\"t\":\"lost\""), "a final lost frame is sent: {seen}");
+        assert!(ended, "the stream closes after lost");
+    });
 }
 
 fn endpoint_url(endpoint: SocketAddr) -> String {

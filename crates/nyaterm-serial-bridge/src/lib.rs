@@ -41,6 +41,8 @@ use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+/// The bearer token header boardlab's console-lab contract uses (§3).
+pub const CONSOLE_TOKEN_HEADER: &str = "x-console-token";
 /// How a remote client says who it is.
 pub const PRESENCE_HEADER: &str = "x-nyaterm-presence";
 /// The presence entry a `DELETE` withdraws (`PUT` returned it).
@@ -58,6 +60,8 @@ pub struct BridgeHealth {
     pub ok: bool,
     pub service: &'static str,
     pub version: String,
+    /// The lab contract's `hosts`; this service fronts one machine.
+    pub hosts: usize,
     pub ports: usize,
     pub detail: String,
 }
@@ -264,12 +268,22 @@ impl Service {
             // The listening address is the trust boundary, as with console reads.
             let alias_put =
                 request.method() == Method::PUT && request.uri().path() == "/v1/aliases";
-            let header = request
+            // The console-lab contract sends `X-Console-Token: <token>`; the
+            // desktop's own tooling and tests also send `Authorization: Bearer`.
+            // Either carries the same shared token.
+            let console_token = request
+                .headers()
+                .get(CONSOLE_TOKEN_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim);
+            let bearer = request
                 .headers()
                 .get(AUTHORIZATION)
                 .and_then(|value| value.to_str().ok())
-                .unwrap_or_default();
-            if !alias_put && header != format!("Bearer {}", bind.token) {
+                .and_then(|value| value.strip_prefix("Bearer "));
+            let authorized = console_token == Some(bind.token.as_str())
+                || bearer == Some(bind.token.as_str());
+            if !alias_put && !authorized {
                 return Err(Failure::status(StatusCode::UNAUTHORIZED, "token 不对"));
             }
         }
@@ -378,7 +392,11 @@ impl Service {
                 "service": "nyaterm-serial-bridge",
                 "version": env!("CARGO_PKG_VERSION"),
                 "addr": self.endpoint.addr.to_string(),
-                "host_title": self.endpoint.host_title,
+                "host_title": if bind.host_title.trim().is_empty() {
+                    self.endpoint.host_title.clone()
+                } else {
+                    bind.host_title.clone()
+                },
                 "token": if bind.token.is_empty() { "none" } else { "set" },
                 "log_dir": bind.log_dir.as_ref().map(|dir| dir.display().to_string()),
                 "ports": ports,
@@ -444,6 +462,7 @@ impl Service {
                 ok: true,
                 service: "nyaterm-serial-bridge",
                 version: env!("CARGO_PKG_VERSION").to_string(),
+                hosts: 1,
                 ports: self.hub.states().len(),
                 detail: String::new(),
             },
@@ -487,7 +506,9 @@ impl Service {
                     Some(state) if state.note.is_some() => "error",
                     _ => "closed",
                 },
-                "usb": info.usb_vid.zip(info.usb_pid).map(|(vid, pid)| format!("{vid:04x}:{pid:04x}")),
+                // The lab contract's `usb` is the USB path (`usb:1-2.3`), which
+                // this service does not resolve; `uid` carries the adapter identity.
+                "usb": serde_json::Value::Null,
                 // A stable identity across re-enumeration: the same adapter keeps its
                 // USB serial number (some boards' bridges report the model there, so
                 // the port name is the last fallback). `id` stays the port name.
@@ -568,20 +589,56 @@ impl Service {
 
         let presence = Arc::clone(&self.presence);
         let presence_port = port_name.clone();
+        // After `lost` the stream ends: the contract says the service sends the
+        // last line and closes, and the hub lease is dropped so the device closes.
+        // While the stream is open the watcher's presence is refreshed, so an
+        // idle console does not fall out of the presence list after the TTL.
+        let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        heartbeat.tick().await;
         let live = futures::stream::unfold(
-            (presence, presence_port, presence_id, events, lease),
-            |(presence, presence_port, presence_id, mut events, lease)| async move {
-                let event = events.recv().await?;
-                let item = match event {
-                    SerialHubEvent::Output(data) => {
-                        let payload = base64::engine::general_purpose::STANDARD.encode(&data);
-                        Ok(frame(&serde_json::json!({ "t": "o", "d": payload })))
-                    }
-                    SerialHubEvent::Lost(reason) => {
-                        Ok(frame(&serde_json::json!({ "t": "lost", "reason": reason })))
+            (
+                presence,
+                presence_port,
+                presence_id,
+                events,
+                lease,
+                heartbeat,
+                false,
+            ),
+            |(presence, presence_port, presence_id, mut events, lease, mut heartbeat, finished)| async move {
+                if finished {
+                    return None;
+                }
+                let event = loop {
+                    tokio::select! {
+                        event = events.recv() => break event?,
+                        _ = heartbeat.tick() => presence.touch(&presence_port, &presence_id),
                     }
                 };
-                Some((item, (presence, presence_port, presence_id, events, lease)))
+                let (item, done) = match event {
+                    SerialHubEvent::Output(data) => {
+                        presence.touch(&presence_port, &presence_id);
+                        let payload = base64::engine::general_purpose::STANDARD.encode(&data);
+                        (frame(&serde_json::json!({ "t": "o", "d": payload })), false)
+                    }
+                    SerialHubEvent::Lost(reason) => (
+                        frame(&serde_json::json!({ "t": "lost", "reason": reason })),
+                        true,
+                    ),
+                };
+                Some((
+                    Ok(item),
+                    (
+                        presence,
+                        presence_port,
+                        presence_id,
+                        events,
+                        lease,
+                        heartbeat,
+                        done,
+                    ),
+                ))
             },
         );
 
@@ -648,7 +705,11 @@ impl Service {
             .and_then(|value| value.get("typing").and_then(serde_json::Value::as_bool))
             .unwrap_or(false);
         let id = self.presence.announce(port_name, identity, typing);
-        Ok(json(StatusCode::OK, &serde_json::json!({ "id": id })))
+        let mut response = json(StatusCode::OK, &serde_json::json!({ "id": id }));
+        if let Ok(value) = hyper::header::HeaderValue::from_str(&id) {
+            response.headers_mut().insert(PRESENCE_ID_HEADER, value);
+        }
+        Ok(response)
     }
 
     fn presence_of(&self, port_name: &str) -> Response<Body> {
@@ -831,6 +892,20 @@ impl PresenceBook {
             seen: Some(Instant::now()),
         });
         id
+    }
+
+    /// Refresh a live entry's heartbeat, keeping it in the list while its stream
+    /// is open.
+    fn touch(&self, port: &str, id: &str) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(list) = entries.get_mut(port)
+            && let Some(entry) = list.iter_mut().find(|entry| entry.id == id)
+        {
+            entry.seen = Some(Instant::now());
+        }
     }
 
     fn withdraw(&self, port: &str, id: &str) {
