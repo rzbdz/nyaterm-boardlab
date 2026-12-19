@@ -742,7 +742,10 @@ pub mod windows_natupnp {
     /// The mapping collection, or a human sentence about why it is not
     /// available (SSDP/UPnP service off, router UPnP off, no default gateway).
     fn collection_preamble() -> &'static str {
-        "$ErrorActionPreference='Stop'; try { $n=New-Object -ComObject HNetCfg.NATUPnP; $m=$n.StaticPortMappingCollection } catch { Write-Output ('UPnP 映射不可用（SSDP/UPnP 服务或路由器 UPnP 未开启）：' + $_.Exception.Message); exit 2 }; if ($null -eq $m) { Write-Output '路由器没有提供 UPnP 端口映射（路由器 UPnP 可能没开）'; exit 2 };"
+        // Messages go to stderr, not stdout: stdout carries the machine-read
+        // result (`ok|…`, `yes`/`no`), and an error line there could be taken
+        // for it. `run_powershell` reads stderr to explain a failure.
+        "$ErrorActionPreference='Stop'; try { $n=New-Object -ComObject HNetCfg.NATUPnP; $m=$n.StaticPortMappingCollection } catch { [Console]::Error.WriteLine('UPnP 映射不可用（SSDP/UPnP 服务或路由器 UPnP 未开启）：' + $_.Exception.Message); exit 2 }; if ($null -eq $m) { [Console]::Error.WriteLine('路由器没有提供 UPnP 端口映射（路由器 UPnP 可能没开）'); exit 2 };"
     }
 
     /// Add (or renew) `TCP <port>` → `local_ip:<port>` with `description`.
@@ -761,7 +764,7 @@ pub mod windows_natupnp {
         // so the port is not removed first (that would leave a window with no
         // mapping if the add then failed).
         let script = format!(
-            "{} try {{ $e=$m.Add({port},'TCP',{port},'{ip}',$true,'{description}'); if ($null -eq $e) {{ Write-Output '路由器拒绝了端口映射'; exit 3 }}; $wan=$e.ExternalIPAddress; Write-Output ('ok|' + $wan) }} catch {{ Write-Output ('添加失败：' + $_.Exception.Message); exit 3 }}",
+            "{} try {{ $e=$m.Add({port},'TCP',{port},'{ip}',$true,'{description}'); if ($null -eq $e) {{ [Console]::Error.WriteLine('路由器拒绝了端口映射'); exit 3 }}; $wan=$e.ExternalIPAddress; Write-Output ('ok|' + $wan) }} catch {{ [Console]::Error.WriteLine('添加失败：' + $_.Exception.Message); exit 3 }}",
             collection_preamble(),
             port = target.port,
             ip = target.local_ip,
@@ -787,6 +790,7 @@ pub mod windows_natupnp {
         match output.lines().last().unwrap_or("").trim() {
             "yes" => Ok(true),
             "no" => Ok(false),
+            other if other.is_empty() => Err("检查端口映射时 PowerShell 没有回答".to_string()),
             other => Err(format!("检查端口映射时路由器回答意外：{other}")),
         }
     }
