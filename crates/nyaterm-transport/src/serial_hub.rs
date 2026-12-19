@@ -173,7 +173,27 @@ impl Delivery {
 
     fn lost(&self, reason: &str) {
         for (_, sender) in &self.subscribers {
-            let _ = sender.try_send(SerialHubEvent::Lost(reason.to_string()));
+            // The subscriber's queue may be full of output it has not drained
+            // yet; give it a moment to make room rather than dropping the one
+            // event that says the device is gone. If it still cannot be
+            // delivered the sender is dropped, so the receiver sees the end of
+            // the channel instead of waiting forever for output that will
+            // never come.
+            let mut event = SerialHubEvent::Lost(reason.to_string());
+            let mut attempts = 0;
+            loop {
+                match sender.try_send(event) {
+                    Ok(()) | Err(TrySendError::Disconnected(_)) => break,
+                    Err(TrySendError::Full(returned)) => {
+                        attempts += 1;
+                        if attempts >= 50 {
+                            break;
+                        }
+                        event = returned;
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                }
+            }
         }
     }
 }
@@ -467,6 +487,12 @@ impl SerialHub {
                             runtime.open = false;
                             runtime.note = Some(reason);
                             runtime.writer = None;
+                            // The device is gone: every subscription ends here.
+                            // Dropping the senders closes the channels of any
+                            // subscriber that could not take the `lost` event
+                            // (a full queue), so nothing waits for output that
+                            // will never come.
+                            runtime.subscribers.clear();
                         }
                         break;
                     }
@@ -493,12 +519,19 @@ impl SerialHub {
 
     /// Write bytes to a port the hub holds open.
     pub fn write(&self, port_name: &str, data: &[u8]) -> Result<(), SerialHubError> {
-        let ports = self.lock();
-        let Some(runtime) = ports.get(port_name) else {
-            return Err(SerialHubError::new(format!("{port_name} 没有打开")));
-        };
-        let Some(writer) = runtime.writer.as_ref() else {
-            return Err(SerialHubError::new(format!("{port_name} 没有打开")));
+        // Clone the writer handle and let the map go before touching the
+        // device: a write can wait on hardware flow control, and holding the
+        // hub's map lock there would stall every reader's fan-out and every
+        // subscriber lookup for as long as the board does not drain.
+        let writer = {
+            let ports = self.lock();
+            let Some(runtime) = ports.get(port_name) else {
+                return Err(SerialHubError::new(format!("{port_name} 没有打开")));
+            };
+            let Some(writer) = runtime.writer.as_ref() else {
+                return Err(SerialHubError::new(format!("{port_name} 没有打开")));
+            };
+            Arc::clone(writer)
         };
         let mut writer = writer
             .lock()
@@ -656,6 +689,7 @@ mod fixture_tests {
         incoming: Mutex<VecDeque<u8>>,
         ready: Condvar,
         written: Mutex<Vec<u8>>,
+        broken: std::sync::atomic::AtomicBool,
     }
 
     impl FakePort {
@@ -666,12 +700,21 @@ mod fixture_tests {
         fn written(&self) -> Vec<u8> {
             self.0.written.lock().unwrap().clone()
         }
+        fn break_device(&self) {
+            self.0
+                .broken
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.0.ready.notify_all();
+        }
     }
 
     impl std::io::Read for FakePort {
         fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
             let mut incoming = self.0.incoming.lock().unwrap();
             while incoming.is_empty() {
+                if self.0.broken.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(std::io::Error::other("adapter unplugged"));
+                }
                 let (guard, timeout) = self
                     .0
                     .ready
@@ -679,6 +722,9 @@ mod fixture_tests {
                     .unwrap();
                 incoming = guard;
                 if timeout.timed_out() && incoming.is_empty() {
+                    if self.0.broken.load(std::sync::atomic::Ordering::SeqCst) {
+                        return Err(std::io::Error::other("adapter unplugged"));
+                    }
                     return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
                 }
             }
@@ -795,7 +841,7 @@ mod fixture_tests {
         }
     }
 
-    fn drain_until(receiver: std::sync::mpsc::Receiver<SerialHubEvent>, needle: &str) -> String {
+    fn drain_until(receiver: &std::sync::mpsc::Receiver<SerialHubEvent>, needle: &str) -> String {
         let mut text = String::new();
         while !text.contains(needle) {
             match receiver.recv_timeout(Duration::from_secs(3)) {
@@ -817,8 +863,8 @@ mod fixture_tests {
 
         port.feed(b"boot line 1\nboot line 2\n");
         for text in [
-            drain_until(first_rx, "boot line 2"),
-            drain_until(second_rx, "boot line 2"),
+            drain_until(&first_rx, "boot line 2"),
+            drain_until(&second_rx, "boot line 2"),
         ] {
             assert!(
                 text.contains("boot line 1") && text.contains("boot line 2"),
@@ -868,6 +914,9 @@ mod fixture_tests {
         assert!(error.message.contains("115200"), "{}", error.message);
     }
 
+    /// An unplugged adapter ends *every* subscriber with a reason, and closes
+    /// their channels so no reader waits forever for output that will never
+    /// come (the bridge's HTTP stream must see `lost` and end).
     #[test]
     fn a_device_that_goes_away_ends_every_subscription_with_a_reason() {
         let port = FakePort::default();
@@ -876,14 +925,69 @@ mod fixture_tests {
             1024,
             Arc::new(move |_config| Ok(Box::new(opened.clone()) as Box<dyn SerialPort>)),
         );
-        let subscription = hub.subscribe(&config(), 10).expect("subscribe");
-        let receiver = subscription.take_receiver().expect("receiver");
-        // Make the device read fail: a poisoned/shared inner with no way to feed
-        // would only time out, so feed a marker the FakePort turns into an error.
-        // Simplest: drop the hub's ability to read by replacing the queue with a
-        // closed state is not modeled; instead assert Lost once the port is
-        // unsubscribed-and-reopened — we keep this test to the open path.
+        let first = hub.subscribe(&config(), 10).expect("first subscribe");
+        let second = hub.subscribe(&config(), 10).expect("second subscribe");
+        let first_rx = first.take_receiver().expect("first receiver");
+        let second_rx = second.take_receiver().expect("second receiver");
+        // Present until unplugged.
         port.feed(b"still alive\n");
-        assert!(drain_until(receiver, "still alive").contains("still alive"));
+        assert!(drain_until(&first_rx, "still alive").contains("still alive"));
+
+        port.break_device();
+        for (name, receiver) in [("first", first_rx), ("second", second_rx)] {
+            let mut saw_lost = None;
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while std::time::Instant::now() < deadline {
+                match receiver.recv_timeout(Duration::from_millis(100)) {
+                    Ok(SerialHubEvent::Output(_)) => continue,
+                    Ok(SerialHubEvent::Lost(reason)) => {
+                        saw_lost = Some(reason);
+                        break;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                }
+            }
+            let reason = saw_lost.unwrap_or_else(|| panic!("{name} subscriber saw no lost event"));
+            assert!(reason.contains("adapter unplugged"), "{name}: {reason}");
+            // The channel ends after lost, so a reader loop finishes.
+            assert!(matches!(
+                receiver.recv_timeout(Duration::from_secs(3)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            ));
+        }
+        assert!(!hub.state("FAKE0").expect("state").open);
+    }
+
+    /// A subscriber whose queue is full of undelivered output still learns the
+    /// device went away (the lost event is retried, not dropped), and one that
+    /// never drains still gets its channel closed.
+    #[test]
+    fn a_full_subscriber_queue_still_learns_the_device_went_away() {
+        use super::Delivery;
+        let (sender, receiver) = std::sync::mpsc::sync_channel(2);
+        sender.send(SerialHubEvent::Output(b"a".to_vec())).unwrap();
+        sender.send(SerialHubEvent::Output(b"b".to_vec())).unwrap();
+        let delivery = Delivery {
+            subscribers: vec![(1, sender)],
+            history: Arc::new(Mutex::new(super::Backlog::new(16))),
+        };
+        let drainer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            let mut seen = Vec::new();
+            while let Ok(event) = receiver.recv_timeout(Duration::from_secs(3)) {
+                match event {
+                    SerialHubEvent::Output(data) => seen.push(String::from_utf8_lossy(&data).into_owned()),
+                    SerialHubEvent::Lost(_) => {
+                        seen.push("lost".into());
+                        break;
+                    }
+                }
+            }
+            seen
+        });
+        delivery.lost("adapter unplugged");
+        let seen = drainer.join().expect("drainer");
+        assert_eq!(seen, vec!["a", "b", "lost"]);
     }
 }
