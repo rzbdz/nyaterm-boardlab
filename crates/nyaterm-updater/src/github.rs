@@ -214,10 +214,15 @@ pub fn download_asset(
         }
         file.flush()
             .map_err(|error| format!("写 {} 失败：{error}", archive.display()))?;
-        if asset.size != 0 && written != asset.size {
+        // A progress stream is cut short without an error on some proxies; the
+        // release's asset size is the one check that catches a truncated file
+        // before anything is installed from it.
+        if let Some(expected) = total.or((asset.size != 0).then_some(asset.size))
+            && written != expected
+        {
             return Err(format!(
-                "{} 只下载了 {written} 字节，release 说是 {}",
-                asset.name, asset.size
+                "{} 只下载了 {written} 字节，release 说是 {expected}",
+                asset.name
             ));
         }
         std::fs::rename(&partial, &archive)
