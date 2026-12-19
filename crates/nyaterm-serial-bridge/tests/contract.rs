@@ -509,6 +509,88 @@ fn a_rename_from_the_far_side_is_queued_for_the_desktop() {
     assert_eq!(queued, vec![("MEM0".to_string(), "bench-a".to_string())]);
 }
 
+#[test]
+fn a_remote_rename_of_the_machine_and_a_withdrawn_presence_take_effect() {
+    // `PUT /v1/aliases` with `@host` is a lab naming this machine: hosts reports
+    // the new title at once and the desktop is told to save it.
+    let (endpoint, host) = start(SerialHub::default(), bind(None));
+    let title = |endpoint: SocketAddr| {
+        let (status, body) = get(endpoint, "/v1/hosts");
+        assert_eq!(status, 200, "{body}");
+        let value: serde_json::Value = serde_json::from_str(&body).expect("json");
+        value["hosts"][0]["title"].as_str().unwrap_or_default().to_string()
+    };
+    assert_eq!(title(endpoint), "bench");
+    assert_eq!(
+        blocking_put(
+            &format!("{}/v1/aliases", endpoint_url(endpoint)),
+            &serde_json::json!({ "@host": "lab-pc" }).to_string(),
+        ),
+        200
+    );
+    assert_eq!(title(endpoint), "lab-pc");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut queued = host.take_alias_requests();
+    while std::time::Instant::now() < deadline && queued.is_empty() {
+        std::thread::sleep(Duration::from_millis(20));
+        queued = host.take_alias_requests();
+    }
+    assert_eq!(queued, vec![("@host".to_string(), "lab-pc".to_string())]);
+
+    // Presence: a PUT names who is watching/typing, the id it returns withdraws
+    // that one entry on DELETE, and another client's entry stays.
+    let client = blocking_client();
+    let presence_url = format!("{}/v1/ports/MEM0/presence", endpoint_url(endpoint));
+    let put = client
+        .put(&presence_url)
+        .header("X-Nyaterm-Presence", "boardlab: alice")
+        .body("{}")
+        .send()
+        .expect("put presence");
+    assert_eq!(put.status().as_u16(), 200);
+    let id = put
+        .headers()
+        .get("x-nyaterm-presence-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("put returns its presence id")
+        .to_string();
+    assert_eq!(
+        client
+            .put(&presence_url)
+            .header("X-Nyaterm-Presence", "boardlab: bob")
+            .body(r#"{"typing":true}"#)
+            .send()
+            .expect("put presence")
+            .status()
+            .as_u16(),
+        200
+    );
+    let entries = host.presence();
+    let labels: Vec<String> = entries
+        .get("MEM0")
+        .map(|list| list.iter().map(|entry| entry.label.clone()).collect())
+        .unwrap_or_default();
+    assert!(labels.contains(&"boardlab: alice".to_string()), "{labels:?}");
+    assert!(labels.contains(&"boardlab: bob".to_string()), "{labels:?}");
+    assert_eq!(
+        client
+            .delete(&presence_url)
+            .header("X-Nyaterm-Presence-Id", &id)
+            .send()
+            .expect("delete presence")
+            .status()
+            .as_u16(),
+        204
+    );
+    let entries = host.presence();
+    let labels: Vec<String> = entries
+        .get("MEM0")
+        .map(|list| list.iter().map(|entry| entry.label.clone()).collect())
+        .unwrap_or_default();
+    assert_eq!(labels, vec!["boardlab: bob".to_string()]);
+    host.stop();
+}
+
 /// The lab contract (§3.3): when the port goes away the console sends one last
 /// `{"t":"lost",...}` line and closes; the stream must not hang open.
 #[test]
