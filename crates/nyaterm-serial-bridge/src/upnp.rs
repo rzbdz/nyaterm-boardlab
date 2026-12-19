@@ -112,11 +112,7 @@ pub fn is_private_ipv4(ip: Ipv4Addr) -> bool {
 }
 
 /// Decide whether the bridge port needs a UPnP mapping.
-pub fn decide(
-    enabled: bool,
-    bind_addr: IpAddr,
-    network: Option<HostNetwork>,
-) -> MappingDecision {
+pub fn decide(enabled: bool, bind_addr: IpAddr, network: Option<HostNetwork>) -> MappingDecision {
     if !enabled {
         return MappingDecision::Disabled;
     }
@@ -125,7 +121,8 @@ pub fn decide(
     }
     let Some(network) = network else {
         return MappingDecision::Unknown {
-            reason: "检测不到本机网络和网关，不自动映射（可在路由器上手动映射这个端口）".to_string(),
+            reason: "检测不到本机网络和网关，不自动映射（可在路由器上手动映射这个端口）"
+                .to_string(),
         };
     };
     let local_ip = match bind_addr {
@@ -134,7 +131,8 @@ pub fn decide(
             Some(ip) => ip,
             None => {
                 return MappingDecision::Unknown {
-                    reason: "检测不到本机内网 IP，不自动映射（可在路由器上手动映射这个端口）".to_string(),
+                    reason: "检测不到本机内网 IP，不自动映射（可在路由器上手动映射这个端口）"
+                        .to_string(),
                 };
             }
         },
@@ -228,7 +226,12 @@ impl UpnpStatus {
         Self {
             enabled: policy.enabled,
             backend: backend.to_string(),
-            state: if policy.enabled { "pending" } else { "disabled" }.to_string(),
+            state: if policy.enabled {
+                "pending"
+            } else {
+                "disabled"
+            }
+            .to_string(),
             detail: if policy.enabled {
                 "正在检查是否需要 UPnP 端口映射…".to_string()
             } else {
@@ -314,15 +317,12 @@ impl UpnpOrchestrator {
             MappingDecision::Unknown {
                 reason: format!(
                     "{} 上还没有自动 UPnP 端口映射；可在路由器上手动映射 TCP {} 端口到本机",
-                    std::env::consts::OS, policy.port
+                    std::env::consts::OS,
+                    policy.port
                 ),
             }
         } else {
-            decide(
-                true,
-                policy.bind_addr,
-                probe.and_then(|probe| probe()),
-            )
+            decide(true, policy.bind_addr, probe.and_then(|probe| probe()))
         };
         match &decision {
             MappingDecision::Disabled => {
@@ -331,7 +331,8 @@ impl UpnpOrchestrator {
             }
             MappingDecision::LoopbackOnly => {
                 status.state = "not_needed".to_string();
-                status.detail = "串口桥只监听本机地址（回环），外部网络访问不到，不需要端口映射".to_string();
+                status.detail =
+                    "串口桥只监听本机地址（回环），外部网络访问不到，不需要端口映射".to_string();
             }
             MappingDecision::DirectlyReachable { reason } => {
                 status.state = "not_needed".to_string();
@@ -349,10 +350,7 @@ impl UpnpOrchestrator {
                 status.local_ip = Some(local_ip.to_string());
                 status.gateway = Some(gateway.to_string());
                 status.state = "pending".to_string();
-                status.detail = format!(
-                    "正在请求路由器把 TCP {} 转发到 {local_ip}…",
-                    policy.port
-                );
+                status.detail = format!("正在请求路由器把 TCP {} 转发到 {local_ip}…", policy.port);
             }
         }
         Self {
@@ -392,14 +390,8 @@ impl UpnpOrchestrator {
             }
             self.attempt_add(&target, now, false);
         } else {
-            let renew_due = self
-                .live
-                .as_ref()
-                .is_some_and(|live| now >= live.renew_at);
-            let verify_due = self
-                .live
-                .as_ref()
-                .is_some_and(|live| now >= live.verify_at);
+            let renew_due = self.live.as_ref().is_some_and(|live| now >= live.renew_at);
+            let verify_due = self.live.as_ref().is_some_and(|live| now >= live.verify_at);
             let retry_due = self.retry_at.is_none_or(|at| now >= at);
             if renew_due && retry_due {
                 // The lease is running out: renew with a fresh add (the
@@ -416,10 +408,8 @@ impl UpnpOrchestrator {
                         self.attempt_add(&target, now, true);
                     }
                     Err(error) => {
-                        self.status.detail = format!(
-                            "检查路由器端口映射失败，稍后重试：{}",
-                            one_line(&error)
-                        );
+                        self.status.detail =
+                            format!("检查路由器端口映射失败，稍后重试：{}", one_line(&error));
                         self.retry_at = Some(now + self.backoff);
                         self.backoff = (self.backoff * 2).min(MAX_RETRY);
                     }
@@ -476,10 +466,7 @@ impl UpnpOrchestrator {
                         "路由器已把 TCP {} 转发到 {}（已续期）",
                         target.port, target.local_ip
                     ),
-                    None => format!(
-                        "路由器已把 TCP {} 转发到 {}",
-                        target.port, target.local_ip
-                    ),
+                    None => format!("路由器已把 TCP {} 转发到 {}", target.port, target.local_ip),
                 };
             }
             Err(error) => {
@@ -510,10 +497,8 @@ impl UpnpOrchestrator {
             match self.backend.remove(&live.target) {
                 Ok(()) => {
                     self.status.state = "stopped".to_string();
-                    self.status.detail = format!(
-                        "已移除路由器上的 TCP {} 端口映射",
-                        live.target.port
-                    );
+                    self.status.detail =
+                        format!("已移除路由器上的 TCP {} 端口映射", live.target.port);
                 }
                 Err(error) => {
                     self.status.state = "stopped".to_string();
@@ -529,10 +514,8 @@ impl UpnpOrchestrator {
             // knowing (a timeout after the router accepted): remove by name.
             if self.backend.remove(&target).is_ok() {
                 self.status.state = "stopped".to_string();
-                self.status.detail = format!(
-                    "已确保路由器上没有残留的 TCP {} 端口映射",
-                    target.port
-                );
+                self.status.detail =
+                    format!("已确保路由器上没有残留的 TCP {} 端口映射", target.port);
             }
         }
         let _ = now;
@@ -605,10 +588,7 @@ pub fn probe_host_network() -> Option<HostNetwork> {
 fn probe_unix_host_network() -> Option<HostNetwork> {
     let local_ip = local_outbound_ip();
     let gateway = default_gateway();
-    (local_ip.is_some() || gateway.is_some()).then_some(HostNetwork {
-        local_ip,
-        gateway,
-    })
+    (local_ip.is_some() || gateway.is_some()).then_some(HostNetwork { local_ip, gateway })
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -828,7 +808,10 @@ pub mod windows_natupnp {
     pub fn probe_host_network() -> Option<HostNetwork> {
         let script = "$ErrorActionPreference='SilentlyContinue'; $w=Get-WmiObject Win32_NetworkAdapterConfiguration | Where-Object { $_.IPEnabled -and $_.DefaultIPGateway } | Select-Object -First 1; if ($w) { $ip=$w.IPAddress | Where-Object { $_ -match '^\\d+\\.\\d+\\.\\d+\\.\\d+$' } | Select-Object -First 1; $gw=$w.DefaultIPGateway | Where-Object { $_ -match '^\\d+\\.\\d+\\.\\d+\\.\\d+$' } | Select-Object -First 1; if ($ip -or $gw) { Write-Output ([string]$ip + '|' + [string]$gw) } }";
         let output = run_powershell(script).ok()?;
-        let line = output.lines().map(str::trim).find(|line| !line.is_empty())?;
+        let line = output
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())?;
         let (ip, gateway) = line.split_once('|')?;
         let local_ip = ip.trim().parse::<Ipv4Addr>().ok();
         let gateway = gateway.trim().parse::<Ipv4Addr>().ok();
@@ -912,7 +895,11 @@ mod tests {
         }
         fn snapshot(&self) -> (Vec<MappingTarget>, Vec<MappingTarget>, usize) {
             let state = self.state.lock().unwrap();
-            (state.added.clone(), state.removed.clone(), state.exists_calls)
+            (
+                state.added.clone(),
+                state.removed.clone(),
+                state.exists_calls,
+            )
         }
     }
 
@@ -1047,11 +1034,16 @@ mod tests {
     fn a_needed_mapping_is_added_renewed_before_expiry_and_removed_on_stop() {
         let backend = FakeBackend::with_external("10.0.90.75");
         let observed = backend.clone();
-        let mut orchestrator =
-            UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
+        let mut orchestrator = UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
         assert_eq!(orchestrator.status().state, "pending");
-        assert_eq!(orchestrator.status().local_ip.as_deref(), Some("192.168.1.100"));
-        assert_eq!(orchestrator.status().gateway.as_deref(), Some("192.168.1.1"));
+        assert_eq!(
+            orchestrator.status().local_ip.as_deref(),
+            Some("192.168.1.100")
+        );
+        assert_eq!(
+            orchestrator.status().gateway.as_deref(),
+            Some("192.168.1.1")
+        );
 
         // First tick adds TCP 57223 -> 192.168.1.100 with the OCD description.
         assert!(orchestrator.tick(Duration::ZERO));
@@ -1096,8 +1088,7 @@ mod tests {
     fn a_mapping_deleted_on_the_router_is_rebuilt() {
         let backend = FakeBackend::new();
         let observed = backend.clone();
-        let mut orchestrator =
-            UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
+        let mut orchestrator = UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
         orchestrator.tick(Duration::ZERO);
         assert_eq!(observed.snapshot().0.len(), 1);
 
@@ -1116,14 +1107,17 @@ mod tests {
     fn a_failing_router_does_not_stop_the_bridge_and_backs_off() {
         let backend = FakeBackend::failing_add();
         let observed = backend.clone();
-        let mut orchestrator =
-            UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
+        let mut orchestrator = UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
         assert!(orchestrator.tick(Duration::ZERO));
         let status = orchestrator.status();
         assert_eq!(status.state, "retrying");
         assert_eq!(status.failures, 1);
         assert!(status.detail.contains("桥照常工作"), "{}", status.detail);
-        assert!(status.detail.contains("router said no"), "{}", status.detail);
+        assert!(
+            status.detail.contains("router said no"),
+            "{}",
+            status.detail
+        );
         assert_eq!(observed.adds.load(Ordering::SeqCst), 1);
 
         // Within the first backoff window (10s) nothing is retried.
@@ -1140,8 +1134,7 @@ mod tests {
         // may have reached the router after a timeout, it is removed by name.
         let backend = FakeBackend::failing_add();
         let observed = backend.clone();
-        let mut orchestrator =
-            UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
+        let mut orchestrator = UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
         orchestrator.tick(Duration::ZERO);
         orchestrator.stop(Duration::from_secs(1));
         assert_eq!(orchestrator.status().state, "stopped");
@@ -1162,8 +1155,7 @@ mod tests {
         let backend = FakeBackend::new();
         backend.supported.store(false, Ordering::SeqCst);
         let observed = backend.clone();
-        let mut orchestrator =
-            UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
+        let mut orchestrator = UpnpOrchestrator::new(policy(), Box::new(backend), needed_network);
         assert_eq!(orchestrator.status().state, "unsupported");
         assert!(!orchestrator.tick(Duration::from_secs(1000)));
         assert_eq!(observed.adds.load(Ordering::SeqCst), 0);
@@ -1176,7 +1168,11 @@ mod tests {
         let policy = UpnpPolicy::new(true, IpAddr::V4(Ipv4Addr::LOCALHOST), 57223);
         let mut orchestrator = UpnpOrchestrator::new(policy, Box::new(backend), needed_network);
         assert_eq!(orchestrator.status().state, "not_needed");
-        assert!(orchestrator.status().detail.contains("回环"), "{}", orchestrator.status().detail);
+        assert!(
+            orchestrator.status().detail.contains("回环"),
+            "{}",
+            orchestrator.status().detail
+        );
         assert!(!orchestrator.tick(Duration::from_secs(100)));
         assert_eq!(observed.adds.load(Ordering::SeqCst), 0);
     }
@@ -1189,7 +1185,10 @@ eth0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0
 eth0\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0
 ";
         // Gateway bytes in /proc/net/route are little-endian: 01 01 A8 C0 = 192.168.1.1.
-        assert_eq!(parse_proc_net_route(table), Some(Ipv4Addr::new(192, 168, 1, 1)));
+        assert_eq!(
+            parse_proc_net_route(table),
+            Some(Ipv4Addr::new(192, 168, 1, 1))
+        );
         assert_eq!(parse_proc_net_route("Iface\tDestination\n"), None);
         // A row that is not up is not a gateway.
         let down = "eth0\t00000000\t0101A8C0\t0002\t0\t0\t0\t00000000\t0\t0\t0\n";
