@@ -38,6 +38,14 @@ use nyaterm_terminal_gpui::decorations::{
 #[cfg(test)]
 mod character_input_tests;
 
+fn terminal_capslock(window: &gpui::Window) -> gpui::Capslock {
+    if cfg!(target_os = "macos") {
+        window.capslock()
+    } else {
+        gpui::Capslock::default()
+    }
+}
+
 fn terminal_shell_placeholder_snapshot() -> std::sync::Arc<TerminalSnapshot> {
     static SNAPSHOT: std::sync::OnceLock<std::sync::Arc<TerminalSnapshot>> =
         std::sync::OnceLock::new();
@@ -91,7 +99,7 @@ impl NyaTermApp {
                 .key_char
                 .as_ref()
                 .is_some_and(|text| !text.is_empty()))
-            || self.terminal_prefers_option_text(&event.keystroke)
+            || self.terminal_prefers_option_text(&event.keystroke, cx)
         {
             if self
                 .terminal
@@ -115,6 +123,9 @@ impl NyaTermApp {
             }
             return;
         }
+        let capslock = terminal_capslock(window);
+        let normalized = nyaterm_terminal_gpui::macos_terminal_key_down(event, capslock);
+        let event = normalized.as_ref();
         let smart_input_selection = self
             .terminal
             .selection
@@ -139,7 +150,7 @@ impl NyaTermApp {
             {
                 self.commit_terminal_text(text, cx);
             } else {
-                self.send_terminal_key_event(event, true, cx);
+                self.send_terminal_key_event(event, capslock, true, cx);
             }
             return;
         }
@@ -244,9 +255,9 @@ impl NyaTermApp {
         let has_buffer_selection =
             self.terminal.selection.selection.is_some() && smart_input_selection.is_none();
         if has_buffer_selection {
-            self.send_terminal_key_event(event, false, cx);
+            self.send_terminal_key_event(event, capslock, false, cx);
         } else {
-            self.send_terminal_key_event(event, true, cx);
+            self.send_terminal_key_event(event, capslock, true, cx);
         }
     }
 
@@ -817,7 +828,7 @@ impl NyaTermApp {
                     }))
                     .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
                         if this.terminal.input.focus.is_focused(window)
-                            && this.send_terminal_key_release_event(event, cx)
+                            && this.send_terminal_key_release_event(event, terminal_capslock(window), cx)
                         {
                             cx.stop_propagation();
                         }
@@ -1558,6 +1569,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn added_ctrl_v_and_default_paste_bindings_send_only_clipboard_bytes() {
+        let (default_chord, default_keys) = if cfg!(target_os = "macos") {
+            ("cmd-shift-v", "meta+shift+v")
+        } else {
+            ("ctrl-shift-v", "ctrl+shift+v")
+        };
+        let overrides = HashMap::from([(
+            "terminal.paste".into(),
+            format!("{default_keys},shift+insert,ctrl+v"),
+        )]);
+        for chord in [default_chord, "shift-insert", "ctrl-v"] {
+            assert_terminal_shortcut_dispatch(&overrides, chord, TestShortcutEffect::Paste);
+        }
+    }
+
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn ctrl_insert_copy_override_and_file_explorer_binding_keep_local_copy() {
@@ -1856,7 +1883,11 @@ mod tests {
                         .on_key_up(cx.listener(
                             |app: &mut NyaTermApp, event: &gpui::KeyUpEvent, window, cx| {
                                 if app.terminal.input.focus.is_focused(window) {
-                                    app.send_terminal_key_release_event(event, cx);
+                                    app.send_terminal_key_release_event(
+                                        event,
+                                        super::terminal_capslock(window),
+                                        cx,
+                                    );
                                 }
                             },
                         ))

@@ -10,6 +10,351 @@ export type ChangelogRelease = {
 
 const changelogReleasesEn: ChangelogRelease[] = [
   {
+    version: '[2.1.5] - 2026-12-19',
+    sections: [
+      {
+        title: 'Added',
+        items: [
+          '**Network tools:** Add Ping sweep, network discovery and single-host port scan for connectivity and service status checks on authorized networks.',
+          '**Terminal:** Support unlimited scrollback via terminal settings.',
+          '**Terminal keyword highlighting:** Add automatic enhanced-regex fallback for look-around and backreferences, with a linear-only option (#1406).',
+          '**Command sending:** Add optional escape parsing for text sending and SSH, Mosh and ET post-login commands, including control characters and pauses; off by default, saved per tab or connection.',
+          '**RDP:** Add a per-connection Command/Control swap option on macOS (#1549).',
+          '**Security settings:** Add collapsible search in security tabs.',
+        ],
+      },
+      {
+        title: 'Fixed',
+        items: [
+          '**Embedded browser:** Fix page visibility in unfocused split panes, window visibility changes, overlays and tab drag previews; improve macOS keyboard focus and shortcuts, rejecting stale tab actions.',
+          '**Embedded browser:** Improve certificate failure feedback and handling of certificate exceptions after helper recreation.',
+          '**SSH:** Prefer keyboard-interactive for password authentication when offered and retain an unused saved password after OTP, improving multifactor login compatibility.',
+          '**SFTP:** Preserve symbolic links when editing remote files through them, verify regular-file replacement targets, and trim surrounding whitespace from typed browser paths.',
+          '**RDP:** Honor the backend specified by the session configuration and distinguish native Windows RDP logoff and disconnect messages.',
+          '**AI:** Restore keyboard navigation in prompt pickers.',
+          '**Settings and terminal:** Fix reentrant keyword-rule saves and stale asynchronous settings callbacks after edits or retries.',
+        ],
+      },
+      {
+        title: 'Performance',
+        items: [
+          '**Network tools:** Read neighbor tables natively on Windows, macOS and Linux, reducing subprocess use; improve hostname resolution, timing, cancellation and shutdown cleanup.',
+          '**Keyword highlighting:** Move regex compilation off the render path, prefer the linear engine and bound enhanced matching work.',
+        ],
+      },
+      {
+        title: 'Changed',
+        items: [
+          '**Desktop UI:** Make more text, forms, menus and layouts follow the configured UI font size; refresh activity, settings, menu and connection icons, including a Windows icon.',
+          '**Command history:** Introduce tabbed filters and compact rows with an AI execution indicator and tooltip.',
+          '**Inputs and rename:** Refine single-line cursor behavior and rename dialog selection.',
+          '**Security and transfers:** Identify requested actions in master-password prompts; clarify upload menu scopes and screen-reader hints, and localize upload cancellation.',
+        ],
+      },
+      {
+        title: 'Internationalization',
+        items: [
+          'Update terminal regex and command escape documentation and seven locales for services, network tools, transfers and RDP.',
+        ],
+      },
+      {
+        title: 'Contributors',
+        items: [
+          '@fonaix: Add network diagnostic tools, enhanced keyword regex and RDP key options; improve embedded browser visibility and keyboard interaction (PR #1563, PR #1584).',
+          '@lumpenop: Preserve SFTP editor symbolic links and trim typed browser paths (PR #1583, PR #1588).',
+          '@cpf23333: Improve upload menu hints and localize native Windows RDP disconnect reasons (PR #1555, PR #1567).',
+          '@Roger-Wang04: Improve SSH keyboard-interactive password compatibility (PR #1562).',
+        ],
+      },
+      {
+        title: 'Compatibility',
+        items: [
+          'Unlimited scrollback increases memory usage with continuous output; retain a finite limit for long-running, noisy sessions.',
+          'Escape parsing in command sending and post-login commands is off by default; review existing backslashes before enabling it.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.4] - 2026-12-16',
+    sections: [
+      {
+        title: 'Added',
+        items: [
+          '**Resource monitor:** Switch between Overview and Trend views, with historical CPU, memory, disk usage and network throughput charts; select disk mount points and network interfaces.',
+          '**Resource monitor:** Adjust the history window automatically to the sampling interval, with a minimum of 60 seconds.',
+        ],
+      },
+      {
+        title: 'Fixed',
+        items: [
+          '**SSH:** Avoid Dropbear disconnects during resource monitoring by sending the collection script over standard input.',
+          '**macOS terminal:** Honor Caps Lock in terminal input and Kitty keyboard reporting.',
+          '**macOS terminal:** Respect Option-as-Meta settings and distinguish Meta shortcuts from native Option character composition.',
+          '**Backup:** Keep inline errors, dialog, input focus and the selected import file when submitting an empty password by Enter or clicking the action; clear the error when editing resumes.',
+          '**Resource monitor:** Distinguish unavailable memory and disk readings from zero usage and leave gaps in charts for missing samples.',
+        ],
+      },
+      {
+        title: 'Changed',
+        items: [
+          '**Connection editor:** Show a pointer cursor over navigation buttons.',
+          '**Resource monitor:** Refine resource cards and chart alignment; remember the selected view mode in the workspace layout.',
+        ],
+      },
+      {
+        title: 'Internationalization',
+        items: [
+          'Update resource-monitor and encrypted backup password labels in seven locale files.',
+        ],
+      },
+      {
+        title: 'Contributors',
+        items: [
+          '@cpf23333: Show inline errors for empty snapshot passwords (PR #1550).',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.3] - 2026-12-15',
+    sections: [
+      {
+        title: 'Added',
+        items: [
+          '**AI:** Manage local Skills, extract reusable knowledge from conversations, review and edit generated content, and reference notes in conversations.',
+          '**Network tools:** Add built-in FTP and read-only HTTP file servers with configurable shared directories, bind addresses, ports and connection limits; FTP supports anonymous or named login and optional uploads and overwrites, and HTTP supports optional directory listings and range downloads.',
+          '**SSH keys:** Generate Ed25519 and RSA 3072/4096 key pairs with optional passphrases, inspect fingerprints, and export public and private keys in supported formats; unify import and generation dialogs.',
+          '**Terminal:** Customize line height and character spacing; send file-browser paths to the terminal with a middle click.',
+          '**Shortcuts:** Assign alternate keyboard shortcuts to the same action and manage them alongside the primary binding.',
+          '**Remote monitoring:** Recognize TrueNAS CORE/SCALE, CasaOS, ZimaOS, Unraid, Synology DSM/SRM, QNAP QTS/QuTScloud, OpenMediaVault and Proxmox, with matching icons and improved version detection.',
+        ],
+      },
+      {
+        title: 'Fixed',
+        items: [
+          '**SSH:** Recover local port forwarding after network interruptions.',
+          '**FTP client:** Accept anonymous logins, allow failed sessions to be retried after editing, and improve long upload batches and directory operations.',
+          '**SFTP:** Respect overwrite choices and distinguish target sessions in the Send to menu.',
+          '**Linux:** Restore X11 file drag and drop from Deepin File Manager.',
+          '**Windows:** Restore maximized window state correctly using updated GPUI dependencies.',
+          '**Shortcuts:** Keep shortcut previews, editing and resetting consistent.',
+        ],
+      },
+      {
+        title: 'Performance',
+        items: [
+          '**Terminal:** Reuse glyph layouts and limit scroll prefetch to reduce redundant rendering work.',
+          '**Network tools:** Improve shared-directory protection, atomic FTP upload replacement and interruptible FTP/HTTP server shutdown.',
+        ],
+      },
+      {
+        title: 'Changed',
+        items: [
+          '**Settings:** Unify expandable menus, toolbar preferences and connection-type preferences; refine the browser connection editor.',
+          '**Files:** Compact the Send to submenu and remove redundant connection details.',
+          '**HTTP:** Improve generated directory-listing presentation.',
+          '**Localization:** Update translations and keyboard-shortcut documentation for the new features.',
+        ],
+      },
+      {
+        title: 'Release engineering',
+        items: [
+          'Use draft release notes for candidates, reject stale manifest notes, improve verified candidate promotion and isolate versioned AUR license downloads.',
+        ],
+      },
+      {
+        title: 'Contributors',
+        items: [
+          '@cpf23333: Extend NAS and remote system detection (PR #1544).',
+          '@daqiangganjun: Add alternate keyboard shortcuts (PR #1540).',
+          '@fonaix: Add FTP/HTTP network tools, FTP client fixes and improve HTTP directory listings (PR #1542).',
+        ],
+      },
+      {
+        title: 'Compatibility',
+        items: [
+          'The new FTP and HTTP services are not started automatically; both default to loopback binding. Review access and upload settings before exposing shared directories to other devices.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.2] - 2026-12-13',
+    sections: [
+      {
+        title: 'Added',
+        items: [
+          '**terminal:** Search within a captured text selection; keep the scope even after the visual selection is cleared, and switch back to full-buffer search.',
+          '**terminal:** Indicate background tab output and BEL events, with independent settings for tab activity, bell indicators and Windows taskbar flashing.',
+          '**ADB:** Open temporary Android sessions directly from Quick Connect using a connected device serial or a network target, including IPv6 and custom ports.',
+          '**MCP:** Return remote SFTP images as inline MCP image content when the connected host supports the capability.',
+        ],
+      },
+      {
+        title: 'Fixed',
+        items: [
+          '**terminal:** Normalize multiline quick commands sent as a single write, improving consistency of line breaks.',
+          '**RDP:** Restore the selected RDP backend from default session settings.',
+          '**remote desktop:** Treat clipboard file-list errors as no files on non-Windows systems and require readable text for Linux clipboard fallback.',
+          '**files:** Show inline rename immediately on F2 without requiring pointer movement; preserve dragged column widths and highlight file-manager dividers.',
+          '**backup:** Select the .nya file before prompting for its password, cancel stale restore prompts, and restore the authenticated snapshot without reopening its original path.',
+        ],
+      },
+      {
+        title: 'Changed',
+        items: [
+          '**transfers:** Show newer tasks first and auto-follow new tasks only when already at the top of either transfer queue, preserving the user\'s browsing position.',
+          '**UI:** Adapt session and start-tab menu sizing to localized labels and show tooltips for truncated labels.',
+        ],
+      },
+      {
+        title: 'Internationalization',
+        items: [
+          'Localize live operation statuses at display time while preserving severity; standardize ellipsis in user-facing text.',
+        ],
+      },
+      {
+        title: 'Release engineering',
+        items: [
+          'Support rebuilding only missing platform artifacts from a tested tag; refine Linux Focal GTK dependency auditing and Rust CI test selection.',
+        ],
+      },
+      {
+        title: 'Contributors',
+        items: [
+          '@GGGODLIN: Adapt session-tab menus to localized labels (PR #1531).',
+          '@cpf23333: Improve backup import order, localize operation statuses and standardize ellipsis (PR #1517, PR #1528, PR #1524).',
+          '@fonaix: Fix non-Windows remote-desktop clipboard file-list error handling (PR #1525).',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.1] - 2026-12-12',
+    sections: [
+      {
+        title: 'Added',
+        items: [
+          '**browser:** Add native embedded tabs on macOS (WKWebView) and Linux X11 (WebKitGTK), alongside Windows WebView2. Support connection proxies, including authenticated proxies and ProxyCommand, or SSH jump hosts through a local relay.',
+          '**containers:** Extend Docker management to Podman on SSH and local sessions, with automatic engine selection, current-user and sudo modes, and container, image, network and volume operations.',
+          '**terminal:** Temporarily switch the current session encoding without changing the saved connection, optionally inherit the source working directory when duplicating or reusing SSH sessions, and fold command output from any output row.',
+          '**ai/mcp:** Record AI and MCP session commands in command history with source filters and safe insertion for manual execution; add background single-file SFTP downloads with status, cancellation and destination/overwrite options.',
+          '**notes:** Support RouterOS Shell execution for Runbook scripts.',
+          '**settings:** Customize terminal context menus, file-browser and saved-connection toolbars, including ordering and visibility or pinning; disable individual shortcuts and restore defaults.',
+          '**macos:** Add a thin-font rendering preference that takes effect after restart.',
+          '**linux:** Provide ARM64 glibc 2.31 compatibility packages alongside existing x64 compatibility builds.',
+        ],
+      },
+      {
+        title: 'Changed',
+        items: [
+          '**browser:** Refine automatic, embedded-tab and system-browser opening modes and fallback feedback.',
+          '**files:** Add file-manager-only and all-transfer queue scopes, and refine transfer details and filtering.',
+          '**ui:** Refine automation and session-log menus, distribution icons and version information (including fnOS), and account-password dialog focus and confirmation.',
+          '**architecture:** Migrate desktop dependencies to standalone GPUI and Kit 0.13 without changing the GPUI desktop architecture.',
+        ],
+      },
+      {
+        title: 'Fixed',
+        items: [
+          '**terminal:** Restore SSH authentication-dialog focus, strip pasted bracketed-paste control markers, allow custom highlighting to override ANSI colors, and preserve completion after inserting paths.',
+          '**connections:** Reduce false credential prompts caused by SSH login banners and accept connection URLs with a root slash, including Windows protocol associations.',
+          '**commands:** Keep repeated quick-command variables consistent between preview and actual sending.',
+          '**ai/mcp:** Recognize completed inline commands in confirmed POSIX business shells behind bastion hosts, handle file-descriptor duplication such as 2>&1, recover uploads after cancellation, and correct Agent state labels.',
+          '**browser:** Avoid unnecessary connection-setting dependencies when opening the system browser, improve native authentication and host-view lifecycle, and correct HTTP relay forwarding.',
+          '**remote-desktop:** Improve sleep/wake recovery across Windows, macOS and Linux, avoid reconnecting logged-off sessions, and respect custom fullscreen shortcuts in detached windows.',
+          '**files:** Fix downloads of growing remote log files.',
+          '**sync:** Correct selective macro-sync preview and validation labels and restore workspace layouts after backup import.',
+          '**ui:** Avoid blocking other tabs when deleting notes, correct integrated-tab window dragging and apply font rendering settings at startup.',
+          '**updates:** Correct macOS updater bundle validation for embedded native components.',
+        ],
+      },
+      {
+        title: 'Performance',
+        items: [
+          '**files:** Share remote-directory caches, coalesce duplicate requests, progressively display results and revalidate in the background; avoid an extra forced fsync after uploads.',
+          '**release:** Improve artifact validation and recovery from verified original build artifacts.',
+        ],
+      },
+      {
+        title: 'Compatibility',
+        items: [
+          'Linux embedded browsing requires X11; Wayland falls back to the system browser. Embedded proxies on macOS require macOS 14 or later. Connection-specific proxy, authentication and certificate settings do not carry over to the system browser.',
+          'Podman Compose is not supported; temporary encoding changes affect subsequent input and output only.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.0] - 2026-12-05',
+    sections: [
+      {
+        title: 'Added',
+        items: [
+          '**automation:** Introduce native NyaScript for SSH, Telnet, serial and local terminals, with saved-connection and existing-session bindings, text/regex waits, control flow, concurrent tasks and explicitly bound credentials via secret().',
+          '**automation:** Add script editing with completion, highlighting and diagnostics, batch execution for up to 256 targets with 1–16 concurrent runs, pause/resume/stop, task logs and exported reports; pin execution targets and stop scripts on manual takeover.',
+          '**macros:** Record, edit and replay terminal macros with optional per-step variable expansion, shared script/macro categories, import/export, backup and encrypted sync.',
+          '**workspace:** Add standard, compact and focus layouts, independently persisted standard/compact panel settings, configurable title/activity bars and Alt+Enter focus switching.',
+          '**notes:** Open notes as workspace tabs, edit Markdown with preview or split view, and execute Runbook commands individually against selected sessions.',
+          '**et:** Add native Eternal Terminal sessions with SSH bootstrap, configurable ET endpoint and server executable, saved connections, batch editing, sync and et:// quick connections.',
+          '**android:** Browse and transfer Android files over USB MTP without requiring ADB for file access.',
+          '**browser:** Add Windows WebView2 embedded browser tabs with a separate helper process and system-browser fallback.',
+          '**connections:** Test unsaved connection configurations with normal trust checks and isolated session state, search serial-device selectors and copy tunnel configurations.',
+          '**credentials:** Link terminal credentials to saved accounts and group multiple accounts under shared prompt rules and enabled state; bind connection authentication to a specific account and send saved passwords to a validated target session.',
+          '**ai:** Add custom instructions, local text/image attachments, questionnaire interactions and an Antigravity CLI ACP preset.',
+          '**mcp:** Add persistent HTTP access tokens with regeneration, system approval notifications and background SFTP uploads bound to validated source files.',
+          '**cloud-sync:** Select sync categories and include terminal macros and NyaScript in backups and encrypted synchronization.',
+          '**settings:** Add global settings search and session, global and system keyword-highlight rule levels, with editing, ordering and light/dark previews.',
+        ],
+      },
+      {
+        title: 'Changed',
+        items: [
+          '**ui:** Reorganize settings groups, title bars, activity bars and session menus; show saved-connection tags in lists, hover details and shared summaries.',
+          '**terminal:** Position completion below the caret when possible, show ZMODEM progress inline, and refine multi-session command targeting and automation menus.',
+          '**files:** Add inline directional copy actions in dual-pane file management and distinguish permanent deletion from removing transfer records, with Cancel focused by default.',
+          '**settings:** Restore animated font drag ordering, deduplicate fallback fonts and detect the system language on first launch.',
+          '**architecture:** Separate connection, terminal, AI, notes, settings and transfer responsibilities into focused desktop modules.',
+        ],
+      },
+      {
+        title: 'Fixed',
+        items: [
+          '**input:** Correct Windows AltGr and macOS Option input, IME composition and selection loss, and input conflicts when note tabs or sidebars are present.',
+          '**terminal:** Fix Kitty image positioning and synchronized output, zoom reset, completion popup bounds, reconnect history, environment-assignment history and Windows CMD UTF-16LE environment decoding.',
+          '**ssh/telnet:** Correct shell-integration external command invocation, improve long-banner proxy and browser-login compatibility, and use TCP keepalive for Telnet instead of NOP.',
+          '**transfer:** Correct fragmented ZMODEM startup text, completion cleanup and missing peer acknowledgments.',
+          '**rdp:** Refine NLA/CredSSP/TLS negotiation, preserve saved NLA settings, retry with temporary NLA when required and permitted, and improve password retry and error feedback.',
+          '**remote-desktop:** Add RDP fit-to-window action and fix resize black screens, stale ActiveX connecting overlays, failed-session closure, tab restoration and macOS Metal frame lifecycle.',
+          '**sftp:** Fix Windows OpenSSH uploads and symbolic-link downloads/listing, file rename focus and destination probing, cross-session transfer visibility and local drag-selection loss.',
+          '**ftp:** Allow empty passwords for password authentication, preserve whitespace-only passwords and align credential selection between connection tests and actual sessions.',
+          '**ai/mcp:** Avoid timing out active external Agent runs after request establishment; fix custom-instruction persistence, approval notification lifecycle, HTTP listener shutdown and upload retry validation.',
+          '**sync:** Avoid redundant delayed pulls after a no-change sync result and improve compatibility of sync data parsing.',
+          '**ui:** Fix mixed-DPI window restoration crashes, note-preview stack overflow, lost close requests, duplicate settings editors and unintended draft clearing.',
+        ],
+      },
+      {
+        title: 'Performance',
+        items: [
+          '**ssh/terminal:** Optimize legacy SSH key exchange while retaining host verification, ZMODEM transfer processing, layered keyword matching and terminal output updates.',
+          '**files:** Resolve SFTP symbolic-link targets concurrently, probe rename destinations with stat and optimize transfer-queue updates.',
+          '**desktop:** Refine Android, embedded-browser and SPICE frame scheduling and reduce unnecessary UI construction and presentation work.',
+          '**release:** Unify cross-platform test gates for release packaging, improve build caching and Linux linking, and retain glibc 2.35 standard and glibc 2.31 compatibility packages.',
+        ],
+      },
+      {
+        title: 'Compatibility',
+        items: [
+          'Native RDP NLA fixes require component v1.2.4 or later; update it manually in Plugins if needed.',
+          'ET requires an Eternal Terminal server; Android terminal and screen mirroring still require ADB, and Windows embedded browsing requires WebView2.',
+          'Existing independent credentials and backups remain readable. Older versions without account-reference or group support must not edit unsupported linked credentials; missing accounts remain repairable.',
+          'Upgrade syncing devices before using new sync categories, macros or scripts. Older versions can preserve NyaScript documents and new literal-mode macros but cannot execute them. Stopping a script does not undo commands already sent or automatically send Ctrl+C.',
+        ],
+      },
+    ],
+  },
+  {
     version: '[2.0.9] - 2026-11-29',
     sections: [
       {
@@ -2933,6 +3278,351 @@ const changelogReleasesEn: ChangelogRelease[] = [
 ];
 
 const changelogReleasesZhCN: ChangelogRelease[] = [
+  {
+    version: '[2.1.5] - 2026-12-19',
+    sections: [
+      {
+        title: '新增功能',
+        items: [
+          '**网络工具：** 新增 Ping 扫描、网络扫描和单主机端口扫描，支持在授权网络内查看主机连通性、名称、MAC 地址及服务状态，完善日常网络诊断体验。',
+          '**终端：** 回滚缓冲区支持无限行数，可在终端设置中选择无限模式。',
+          '**终端关键词高亮：** 新增正则引擎选择，自动模式支持前后向断言和反向引用等增强正则语法，也可选择仅使用线性引擎（#1406）。',
+          '**命令发送：** 文本发送与 SSH、Mosh、ET 的登录后命令新增可选转义符解析，支持控制字符和分段暂停；默认关闭，分别记忆标签页或连接的设置。',
+          '**RDP：** macOS 新增交换 Command 与 Control 的连接选项（#1549）。',
+          '**安全设置：** 新增可折叠的搜索入口，便于查找安全管理条目。',
+        ],
+      },
+      {
+        title: '问题修复',
+        items: [
+          '**内嵌浏览器：** 修复分屏失焦后页面消失、窗口可见性变化及弹窗、拖拽预览时的页面显示问题；改善 macOS 网页与应用之间的键盘焦点和快捷键切换，避免已关闭或不可见标签接收过期操作。',
+          '**内嵌浏览器：** 改善证书失败反馈和浏览器辅助进程重建后的证书例外处理。',
+          '**SSH：** 服务端提供 keyboard-interactive 时优先使用交互式密码认证，改善密码与 OTP 混合认证的兼容性，避免已保存但尚未提交的密码在 OTP 后丢失。',
+          '**SFTP：** 编辑通过符号链接访问的远程文件时保留链接本身，并在替换前检查目标是否为普通文件；修复手工输入路径首尾空白导致的定位问题。',
+          '**RDP：** 修复启动时未正确使用会话配置中的后端的问题；区分 Windows 原生 RDP 注销与断开连接的提示。',
+          '**AI：** 恢复提示选择器的键盘导航。',
+          '**设置与终端：** 修复关键词规则保存时的应用重入，以及设置编辑或重试后过期异步回调影响当前状态的问题。',
+        ],
+      },
+      {
+        title: '性能与稳定性优化',
+        items: [
+          '**网络工具：** 在 Windows、macOS 和 Linux 使用原生邻居表读取，减少外部进程调用；改善主机名解析、诊断计时、取消响应及关闭时的任务清理。',
+          '**关键词高亮：** 将正则编译移出渲染路径，优先使用线性引擎并限制增强正则的匹配开销。',
+        ],
+      },
+      {
+        title: '界面与交互优化',
+        items: [
+          '**全局界面：** 统一多处文字、表单、菜单和布局的字号缩放，使更多界面元素随用户配置的 UI 字号调整；更新活动栏、设置、菜单及连接图标，增加 Windows 图标。',
+          '**命令历史：** 改用标签式筛选与紧凑列表，增加 AI 执行来源标识及提示。',
+          '**输入与重命名：** 优化单行输入光标、重命名对话框的文本选择及交互。',
+          '**安全与文件传输：** 主密码验证提示明确显示请求的操作；上传菜单补充范围说明与屏幕阅读器提示，完善上传取消文案。',
+        ],
+      },
+      {
+        title: '文档与国际化',
+        items: [
+          '更新终端增强正则和命令转义相关使用指南，完善服务、网络工具、文件传输及 RDP 等新增或调整界面的七种语言文案。',
+        ],
+      },
+      {
+        title: '贡献者',
+        items: [
+          '@fonaix: 新增网络诊断工具、增强关键词正则与 RDP 按键选项，修复内嵌浏览器显示及键盘交互（PR #1563、PR #1584）。',
+          '@lumpenop: 修复 SFTP 编辑符号链接及文件浏览器路径输入问题（PR #1583、PR #1588）。',
+          '@cpf23333: 完善上传菜单提示与 Windows 原生 RDP 断开原因国际化（PR #1555、PR #1567）。',
+          '@Roger-Wang04: 改善 SSH 交互式密码认证兼容性（PR #1562）。',
+        ],
+      },
+      {
+        title: '升级说明',
+        items: [
+          '无限回滚会随持续输出增加内存占用，长时间运行且输出频繁的会话建议保留有限行数。',
+          '命令发送和登录后命令的转义解析默认关闭；启用前请检查原有命令中的反斜杠。',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.4] - 2026-12-16',
+    sections: [
+      {
+        title: '新增功能',
+        items: [
+          '**资源监控：** 新增概览与趋势视图切换，支持查看 CPU、内存、磁盘使用率及网络速率历史曲线，并可选择磁盘挂载点与网卡。',
+          '**资源监控：** 历史曲线时间窗口随采样间隔自动调整，最短为 60 秒。',
+        ],
+      },
+      {
+        title: '问题修复',
+        items: [
+          '**SSH：** 修复 Dropbear 设备在资源监控采集时可能断开 SSH 连接的问题，改用标准输入传递采集脚本。',
+          '**macOS 终端：** 修复 Caps Lock 大写锁定状态处理，完善终端输入及 Kitty 键盘协议状态报告。',
+          '**macOS 终端：** 修复 Option 作为 Meta 的设置未被正确遵循的问题，区分 Meta 快捷键与原生 Option 字符组合输入。',
+          '**备份恢复：** 修复加密备份导入或导出时空密码经回车或点击确认提交后错误提示不稳定的问题；保留对话框、输入焦点和已选导入文件，重新输入时清除错误。',
+          '**资源监控：** 区分无效内存、磁盘采样与真实零使用率，缺失采样时在曲线上保留断点。',
+        ],
+      },
+      {
+        title: '界面与交互优化',
+        items: [
+          '**连接编辑器：** 导航按钮悬停时显示手型光标。',
+          '**资源监控：** 优化资源卡片与趋势图坐标对齐，在工作区布局中记住所选视图模式。',
+        ],
+      },
+      {
+        title: '文档与国际化',
+        items: [
+          '更新七种语言的资源监控界面及加密备份密码提示文案。',
+        ],
+      },
+      {
+        title: '贡献者',
+        items: [
+          '@cpf23333: 修复加密备份空密码的行内错误提示（PR #1550）。',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.3] - 2026-12-15',
+    sections: [
+      {
+        title: '新增功能',
+        items: [
+          '**AI：** 新增本地 Skills 管理，支持从对话提炼可复用知识、审阅和编辑生成内容，并在对话中引用笔记。',
+          '**网络工具：** 新增内置 FTP 和只读 HTTP 文件服务器，可设置共享目录、监听地址、端口及连接限制；FTP 支持匿名或账号登录及可选上传、覆盖，HTTP 支持可选目录列表与范围下载。',
+          '**SSH 密钥：** 支持生成 Ed25519、RSA 3072/4096 密钥对，可选口令保护、查看指纹及按支持的格式导出公私钥；统一导入与生成窗口。',
+          '**终端：** 新增行高与字符间距调节，支持在文件浏览器中通过鼠标中键将路径发送到终端。',
+          '**快捷键：** 支持为同一操作添加备用快捷键，并与主快捷键统一管理。',
+          '**远程监控：** 扩展 TrueNAS CORE/SCALE、CasaOS、ZimaOS、Unraid、群晖 DSM/SRM、QNAP QTS/QuTScloud、OpenMediaVault 及 Proxmox 的系统识别、图标与版本检测。',
+        ],
+      },
+      {
+        title: '问题修复',
+        items: [
+          '**SSH：** 修复网络中断后本地端口转发无法正常恢复的问题。',
+          '**FTP 客户端：** 修复匿名登录兼容性及编辑连接后失败会话的重试问题，改善长时间批量上传和目录操作。',
+          '**SFTP：** 修复覆盖选项未正确生效的问题，并区分“发送到”菜单中的目标会话。',
+          '**Linux：** 修复 X11 环境下从 Deepin 文件管理器拖入文件的问题。',
+          '**Windows：** 更新 GPUI 依赖，修复最大化窗口状态恢复问题。',
+          '**快捷键：** 修复快捷键预览、编辑及重置状态不一致的问题。',
+        ],
+      },
+      {
+        title: '性能与稳定性优化',
+        items: [
+          '**终端：** 复用字形布局并限制滚动预取范围，减少重复渲染计算。',
+          '**网络工具：** 完善共享目录保护、FTP 上传原子替换及 FTP/HTTP 服务可中断停止机制。',
+        ],
+      },
+      {
+        title: '界面与交互优化',
+        items: [
+          '**设置：** 统一可展开菜单、工具栏和连接类型偏好设置，完善浏览器连接编辑界面。',
+          '**文件管理：** 精简“发送到”子菜单，减少重复连接信息。',
+          '**HTTP：** 优化生成的目录列表展示。',
+          '**国际化：** 同步新增功能的多语言文案和快捷键文档。',
+        ],
+      },
+      {
+        title: '发布流程优化',
+        items: [
+          '使用 Draft Release 说明生成候选版本，拒绝过期 manifest 说明，完善已验证候选版本的发布与 AUR 版本化许可证下载流程。',
+        ],
+      },
+      {
+        title: '贡献者',
+        items: [
+          '@cpf23333: 扩展 NAS 与远端系统识别（PR #1544）。',
+          '@daqiangganjun: 新增备用快捷键（PR #1540）。',
+          '@fonaix: 新增 FTP/HTTP 网络工具、修复 FTP 客户端问题并优化 HTTP 目录列表（PR #1542）。',
+        ],
+      },
+      {
+        title: '升级说明',
+        items: [
+          '新增 FTP 与 HTTP 服务不会自动启动，默认仅监听本机回环地址。对其他设备开放共享目录前，请确认访问权限和上传设置。',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.2] - 2026-12-13',
+    sections: [
+      {
+        title: '新增功能',
+        items: [
+          '**终端：** 新增选区内搜索，锁定当前选区作为搜索范围，即使取消文本选中仍可继续搜索，也可切回全缓冲区搜索。',
+          '**终端：** 新增后台标签页输出活动与 BEL 响铃提醒，支持分别设置标签页活动提示、响铃标记及 Windows 任务栏闪烁。',
+          '**ADB：** 快速连接支持直接打开临时 Android 会话，支持已连接设备序列号或网络地址、IPv6 与自定义端口。',
+          '**MCP：** 在连接的 Host 支持相应能力时，可将远端 SFTP 图片直接作为 MCP 内联图片内容返回。',
+        ],
+      },
+      {
+        title: '问题修复',
+        items: [
+          '**终端：** 修复多行快捷命令一次性发送时的换行处理不一致问题。',
+          '**RDP：** 修复默认会话设置中的 RDP 后端选择未正确恢复的问题。',
+          '**远程桌面：** 修复非 Windows 平台剪贴板文件列表读取失败时的处理，并确保 Linux 文本回退仅在确实能读取文本时使用。',
+          '**文件管理：** 修复 F2 重命名需移动鼠标才出现输入框的问题，保留手动拖动后的列宽，并改善分隔线高亮反馈。',
+          '**备份恢复：** 先选择 .nya 文件再输入密码，取消过期恢复提示，并直接使用已通过认证的备份快照，避免重新打开原路径导致恢复内容不一致。',
+        ],
+      },
+      {
+        title: '界面与交互优化',
+        items: [
+          '**传输队列：** 新任务优先显示；文件管理器与独立传输队列仅在列表顶部时自动跟随新任务，避免查看历史记录时被强制滚动。',
+          '**界面：** 会话及起始页标签菜单根据本地化文本自适应尺寸，为截断的标签提供工具提示。',
+        ],
+      },
+      {
+        title: '文档与国际化',
+        items: [
+          '操作状态在显示时按当前语言本地化，同时保留提示级别；统一用户可见文本的省略号样式。',
+        ],
+      },
+      {
+        title: '发布与稳定性优化',
+        items: [
+          '支持基于已验证的 Tag 仅重建缺失平台产物，完善 Linux Focal GTK 依赖审计及 Rust CI 测试选择流程。',
+        ],
+      },
+      {
+        title: '贡献者',
+        items: [
+          '@GGGODLIN: 修复会话标签菜单对本地化文本的尺寸适配（PR #1531）。',
+          '@cpf23333: 优化备份导入顺序、操作状态本地化及省略号一致性（PR #1517、PR #1528、PR #1524）。',
+          '@fonaix: 修复非 Windows 平台远程桌面剪贴板文件列表异常处理（PR #1525）。',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.1] - 2026-12-12',
+    sections: [
+      {
+        title: '新增',
+        items: [
+          '**浏览器:** 在 Windows WebView2 基础上新增 macOS WKWebView 和 Linux X11 WebKitGTK 内嵌标签页，通过本地中继支持连接代理（含认证代理、ProxyCommand）或 SSH 跳板。',
+          '**容器:** 将 Docker 管理扩展至 Podman，支持 SSH 和本地会话、自动选择引擎、当前用户及 sudo 模式，以及容器、镜像、网络和卷管理。',
+          '**终端:** 支持临时切换当前会话编码而不修改保存连接，可选在复制或复用 SSH 会话时继承源工作目录，并可从命令输出任意行折叠输出。',
+          '**AI/MCP:** 将 AI 与 MCP 会话命令纳入命令历史，支持来源筛选和安全填入后手动执行；新增后台 SFTP 单文件下载，支持状态查询、取消及目标路径和覆盖选项。',
+          '**笔记:** Runbook 脚本支持 RouterOS Shell 执行。',
+          '**设置:** 自定义终端右键菜单、文件浏览器与已保存连接工具栏，支持排序、显示或固定状态调整；可单独禁用快捷键并恢复默认设置。',
+          '**macOS:** 新增纤细字体渲染选项，重启后生效。',
+          '**Linux:** 在现有 x64 兼容构建之外提供 ARM64 glibc 2.31 兼容发行包。',
+        ],
+      },
+      {
+        title: '变更',
+        items: [
+          '**浏览器:** 完善自动、内嵌标签页和系统浏览器三种打开方式及回退提示。',
+          '**文件:** 传输队列支持文件管理器任务与全部传输的范围切换，并优化任务详情和筛选。',
+          '**界面:** 优化自动化与会话日志菜单、系统发行版图标和版本信息（含 fnOS），以及账号密码对话框焦点和确认操作。',
+          '**架构:** 桌面依赖迁移至独立 GPUI 与 Kit 0.13，GPUI 桌面架构保持不变。',
+        ],
+      },
+      {
+        title: '修复',
+        items: [
+          '**终端:** 修复 SSH 认证对话框焦点、粘贴时混入 bracketed paste 控制标记、自定义高亮覆盖 ANSI 颜色，以及插入路径后丢失补全状态的问题。',
+          '**连接:** 减少 SSH 登录横幅引起的凭据误提示，修复带根路径斜杠的连接 URL 及 Windows 协议关联处理。',
+          '**命令:** 修复快捷命令重复变量在预览与实际发送时取值不一致的问题。',
+          '**AI/MCP:** 修复堡垒机业务 POSIX Shell 内联命令完成状态识别、2>&1 等文件描述符复制语法处理、取消上传后的恢复及 Agent 状态标签。',
+          '**浏览器:** 修复系统浏览器打开时对连接设置的非必要依赖，完善原生认证和宿主视图生命周期，修复 HTTP 中继转发。',
+          '**远程桌面:** 完善 Windows、macOS 和 Linux 睡眠唤醒恢复，避免重连已注销会话，并修复分离窗口全屏快捷键。',
+          '**文件:** 修复下载仍在增长的远程日志文件时的异常。',
+          '**同步:** 修复选择性宏同步的预览及校验标签，并恢复备份导入后的工作区布局。',
+          '**界面:** 修复删除笔记时阻塞其他标签页、集成标签栏窗口拖动，以及启动时字体渲染设置未生效的问题。',
+          '**更新:** 修复 macOS 更新器对内嵌原生组件的 bundle 校验。',
+        ],
+      },
+      {
+        title: '性能',
+        items: [
+          '**文件:** 共享远程目录缓存、合并重复请求、逐步展示结果并后台重新校验；上传结束时不再额外强制执行 fsync。',
+          '**发行:** 完善发行产物校验，支持从符合验证要求的原始构建产物恢复发布。',
+        ],
+      },
+      {
+        title: '兼容性',
+        items: [
+          'Linux 内嵌浏览器支持 X11，Wayland 回退至系统浏览器；macOS 内嵌页面代理要求 macOS 14 或更新版本。连接专用代理、认证和证书设置不会随系统浏览器回退生效。',
+          '暂不支持 Podman Compose；临时编码切换仅影响后续输入输出。',
+        ],
+      },
+    ],
+  },
+  {
+    version: '[2.1.0] - 2026-12-05',
+    sections: [
+      {
+        title: '新增',
+        items: [
+          '**自动化:** 新增原生 NyaScript，支持 SSH、Telnet、串口和本地终端、保存连接与现有会话绑定、文本或正则等待、流程控制、并发任务，以及通过 secret() 显式引用凭据。',
+          '**自动化:** 提供脚本补全、高亮和诊断，支持最多 256 个目标的批量运行（1–16 并发）、暂停/恢复/停止、任务日志和报告导出；固定执行目标，人工接管时停止占用终端的脚本。',
+          '**终端宏:** 支持录制、编辑与回放终端宏，按步骤选择变量展开，与脚本共享分类、导入导出、备份和加密同步。',
+          '**工作区:** 新增标准、紧凑和专注布局，标准与紧凑布局独立保存面板设置，可配置标题栏与活动栏，并通过 Alt+Enter 切换专注模式。',
+          '**笔记:** 笔记可作为工作区标签页打开，支持 Markdown 编辑、预览及分栏模式，并可逐条向所选会话执行 Runbook 命令。',
+          '**ET:** 新增原生 Eternal Terminal 会话，支持 SSH 引导、自定义 ET 地址及服务端程序、保存连接、批量编辑、同步和 et:// 临时连接。',
+          '**Android:** 新增 USB MTP 文件浏览与传输，文件访问不再必须依赖 ADB。',
+          '**浏览器:** Windows 新增 WebView2 内嵌浏览器标签页，使用独立辅助进程并支持系统浏览器回退。',
+          '**连接:** 支持测试未保存的连接配置，保留信任校验并隔离会话状态；串口设备选择支持搜索，隧道配置支持复制。',
+          '**凭据:** 将终端凭据关联至已保存账号，多账号凭据组共享提示规则与启用状态；连接认证可绑定具体账号，并向经过校验的目标会话发送保存的密码。',
+          '**AI:** 新增自定义指令、本地文本与图片附件、问卷式交互，以及 Antigravity CLI ACP 预设。',
+          '**MCP:** 支持持久化 HTTP 访问 Token 及重新生成、审批系统通知，以及绑定已验证来源文件的后台 SFTP 上传。',
+          '**云同步:** 支持选择同步类别，将终端宏和 NyaScript 纳入备份及加密同步。',
+          '**设置:** 新增全局设置搜索，以及会话、全局和系统关键字高亮规则层级，支持编辑、排序及明暗主题预览。',
+        ],
+      },
+      {
+        title: '变更',
+        items: [
+          '**界面:** 重新整理设置分组、标题栏、活动栏及会话菜单；连接标签显示于列表、悬停详情和分享摘要。',
+          '**终端:** 命令补全优先显示在光标下方，终端内展示 ZMODEM 进度，并优化多会话命令目标及自动化菜单。',
+          '**文件:** 双栏文件管理新增行内方向复制按钮，区分永久删除与移除传输记录，确认对话框默认聚焦取消。',
+          '**设置:** 恢复字体动画拖拽排序，避免重复备选字体，并在首次启动时检测系统语言。',
+          '**架构:** 进一步拆分连接、终端、AI、笔记、设置与传输等桌面模块的职责。',
+        ],
+      },
+      {
+        title: '修复',
+        items: [
+          '**输入:** 修复 Windows AltGr 和 macOS Option 输入、输入法组合与选区丢失，以及笔记标签或侧边栏并存时的输入冲突。',
+          '**终端:** 修复 Kitty 图像定位与同步输出、缩放重置、补全弹窗边界、重连历史、环境变量赋值历史学习及 Windows CMD UTF-16LE 环境变量解码。',
+          '**SSH/Telnet:** 修复 Shell Integration 外部命令调用，改善长登录前导输出的代理及浏览器登录兼容性，并将 Telnet NOP 保活改为 TCP Keepalive。',
+          '**传输:** 修复 ZMODEM 启动文本分片泄漏、传输结束清理及对端确认丢失问题。',
+          '**RDP:** 完善 NLA/CredSSP/TLS 协商，保留保存的 NLA 设置，在服务端要求且允许密码认证时临时启用 NLA 重试，并改善密码重试与错误反馈。',
+          '**远程桌面:** 新增 RDP 重新适应窗口操作，修复缩放黑屏、ActiveX 连接遮罩残留、失败会话关闭、标签画面恢复及 macOS Metal 帧生命周期问题。',
+          '**SFTP:** 修复 Windows OpenSSH 上传、符号链接下载和列表解析、重命名焦点及目标探测、跨会话传输展示和本地拖拽选区丢失。',
+          '**FTP:** 密码认证允许空密码，保留仅包含空白的密码，并统一连接测试和正式会话的凭据选择。',
+          '**AI/MCP:** 避免请求建立后仍在执行的外部 Agent 被误判超时，修复自定义指令保存、审批通知生命周期、HTTP 监听关闭和上传重试校验。',
+          '**同步:** 修复确认无变更后重复延迟拉取的问题，改善同步数据解析兼容性。',
+          '**界面:** 修复混合 DPI 窗口恢复崩溃、笔记预览栈溢出、关闭请求丢失、重复设置编辑器及草稿被误清除。',
+        ],
+      },
+      {
+        title: '性能',
+        items: [
+          '**SSH/终端:** 在保留主机校验的前提下优化旧设备 SSH 密钥交换、ZMODEM 传输、分层关键字匹配和终端输出更新。',
+          '**文件:** 并发解析 SFTP 符号链接目标，使用 stat 探测重命名目标，并优化传输队列更新。',
+          '**桌面:** 优化 Android 投屏、内嵌浏览器和 SPICE 画面调度，减少不必要的界面构建与展示操作。',
+          '**发行:** 统一发行打包前的跨平台测试门禁，优化构建缓存及 Linux 链接，保留 glibc 2.35 标准包及 glibc 2.31 兼容包。',
+        ],
+      },
+      {
+        title: '兼容性',
+        items: [
+          '原生 RDP NLA 修复要求组件 v1.2.4 或更新版本，必要时请在插件管理手动更新。',
+          'ET 需要部署 Eternal Terminal 服务端；Android 终端与投屏仍需 ADB，Windows 内嵌浏览器依赖 WebView2。',
+          '现有独立凭据和备份保持可读。缺少账号引用或分组支持的旧版本不应编辑不支持的关联凭据；缺失账号仍可修复。',
+          '使用新同步类别、宏或脚本前建议统一升级同步设备。旧版本可保留 NyaScript 文档和新原文模式宏，但不能执行；停止脚本不会撤回已发送命令或自动发送 Ctrl+C。',
+        ],
+      },
+    ],
+  },
   {
     version: '[2.0.9] - 2026-11-29',
     sections: [

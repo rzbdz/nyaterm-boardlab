@@ -71,7 +71,7 @@ impl RenderOnce for SearchAnchor {
             .when_some(notice, |el, label| {
                 el.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .text_color(rgb(palette.text_muted))
                         .pb_2()
                         .child(t!("settings.globalSearch.revealHint", name = label)),
@@ -173,7 +173,7 @@ impl SettingsPanel {
         div()
             .w_full()
             .min_w_0()
-            .h(px(32.))
+            .h(px(self.ui_metrics().form_control_height()))
             .debug_selector(|| "settings-global-search-control".into())
             .child(
                 NyaSearchInput::new("settings-global-search", &self.search.input)
@@ -256,13 +256,13 @@ impl SettingsPanel {
                     }))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                             .text_color(rgb(palette.text_muted))
                             .child(entry.path.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(nyaterm_ui::typography::UI_BODY_REMS)
                             .text_color(rgb(palette.text))
                             .child(entry.label.clone()),
                     )
@@ -270,7 +270,7 @@ impl SettingsPanel {
                         row.child(
                             div()
                                 .mt_1()
-                                .text_size(px(12.))
+                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                 .text_color(rgb(palette.text_muted))
                                 .child(entry.description.clone()),
                         )
@@ -442,11 +442,7 @@ impl NyaTermApp {
                 != Some(crate::models::WorkspaceTabId::settings_key().as_str())
             || window.has_active_nya_dialog(cx)
             || self.settings.theme_designer().open
-            || self
-                .settings
-                .keybinding_presentation()
-                .recording_id
-                .is_some()
+            || self.settings.keybinding_recording().is_some()
         {
             return false;
         }

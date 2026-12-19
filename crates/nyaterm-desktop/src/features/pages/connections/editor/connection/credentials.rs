@@ -95,7 +95,7 @@ impl NyaTermApp {
                                         );
                                     }
                                     ConnectionEditorCredentialOverlay::Keys => {
-                                        this.open_security_key_editor(
+                                        this.open_connection_key_editor(
                                             Some(edit_id.clone()),
                                             window,
                                             cx,
@@ -180,7 +180,7 @@ impl NyaTermApp {
                                             this.open_connection_account_editor(None, window, cx);
                                         }
                                         ConnectionEditorCredentialOverlay::Keys => {
-                                            this.open_security_key_editor(None, window, cx);
+                                            this.open_connection_key_editor(None, window, cx);
                                         }
                                     },
                                 )),
@@ -317,13 +317,13 @@ pub(super) fn connection_editor_agent_identity_picker(
                                 div()
                                     .truncate()
                                     .font_family(crate::features::shell::gpui_code_font_family())
-                                    .text_size(px(10.))
+                                    .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                                     .text_color(rgb(palette.text_muted))
                                     .child(identity.fingerprint.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                                     .text_color(rgb(palette.text_dimmed))
                                     .child(format!("{} · {}", identity.algorithm, source)),
                             ),

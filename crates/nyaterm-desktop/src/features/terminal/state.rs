@@ -32,6 +32,7 @@ use crate::models::{
 };
 
 pub(in crate::features) struct TerminalFeatureState {
+    pub(super) window_active: bool,
     pub(super) bell: TerminalBellState,
     pub(super) search: TerminalSearchState,
     pub(super) view: TerminalViewRuntimeState,
@@ -82,6 +83,7 @@ pub(super) struct TerminalSearchState {
     pub(super) case_sensitive: bool,
     pub(super) regex: bool,
     pub(super) whole_word: bool,
+    pub(super) scope: Option<(String, nyaterm_terminal::search::TerminalSearchSelection)>,
     pub(super) active_index: usize,
     pub(super) inactive_queries: HashMap<String, String>,
     pub(super) refresh_task: Option<Task<()>>,
@@ -505,6 +507,7 @@ impl TerminalFeatureState {
         focus: TerminalFeatureFocus,
     ) -> Self {
         Self {
+            window_active: true,
             bell: TerminalBellState::default(),
             search: TerminalSearchState {
                 open: false,
@@ -512,6 +515,7 @@ impl TerminalFeatureState {
                 case_sensitive: false,
                 regex: false,
                 whole_word: false,
+                scope: None,
                 active_index: 0,
                 inactive_queries: HashMap::new(),
                 refresh_task: None,

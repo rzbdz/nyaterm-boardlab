@@ -11,7 +11,7 @@ use crate::features::tunnels::TunnelBatchAction;
 use crate::features::{NyaTermApp, formatting::tunnel_name};
 use crate::models::NetworkTab;
 use nyaterm_core::{TunnelConfig, TunnelGroup, truncate_preview};
-use nyaterm_transport::SshTunnelInfo;
+use nyaterm_transport::{SshTunnelInfo, SshTunnelStatus};
 use nyaterm_ui::{NyaDropdownMenu, NyaMenuItem};
 
 #[derive(Debug, Clone)]
@@ -73,7 +73,7 @@ pub(in crate::features::pages::tunnels) fn tunnel_sections(
 pub(in crate::features::pages::tunnels) fn tunnel_section(
     palette: crate::theme::ThemePalette,
     section: TunnelSection,
-    open_tunnels: &HashMap<String, SshTunnelInfo>,
+    tunnel_snapshots: &HashMap<String, (SshTunnelInfo, SshTunnelStatus)>,
     app: &NyaTermApp,
     cx: &mut Context<NyaTermApp>,
 ) -> impl IntoElement {
@@ -91,13 +91,13 @@ pub(in crate::features::pages::tunnels) fn tunnel_section(
                 .border_color(rgb(palette.border))
                 .px_2()
                 .py_2()
-                .text_size(px(11.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .text_color(rgb(palette.text_muted))
                 .child(t!("network.groupEmpty")),
         );
     } else {
         for (index, tunnel) in section.tunnels.into_iter().enumerate() {
-            let open_info = open_tunnels.get(&tunnel.id).cloned();
+            let snapshot = tunnel_snapshots.get(&tunnel.id);
             let pending = app.tunnel_state.is_pending(&tunnel.id);
             let connection_label = tunnel
                 .connection_id
@@ -132,10 +132,8 @@ pub(in crate::features::pages::tunnels) fn tunnel_section(
                         TunnelNetworkRow {
                             tunnel: &tunnel,
                             connection_label,
-                            open_info,
+                            snapshot,
                             pending,
-                            open_status_label: t!("network.tunnelOpen"),
-                            closed_status_label: t!("network.tunnelClosed"),
                             mode_label,
                             menu: NetworkItemMenuConfig {
                                 extra_actions: vec![
@@ -256,7 +254,7 @@ pub(in crate::features::pages::tunnels) fn tunnel_section(
                             div()
                                 .rounded_full()
                                 .px_1()
-                                .text_size(px(10.))
+                                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                                 .text_color(rgb(palette.text_muted))
                                 .bg(rgba((palette.text_muted << 8) | 0x1f))
                                 .child(item_count.to_string()),
@@ -269,7 +267,7 @@ pub(in crate::features::pages::tunnels) fn tunnel_section(
                             this.child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(10.))
+                                    .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                                     .text_color(rgb(palette.text_muted))
                                     .child(t!(
                                         "network.batchProgress",

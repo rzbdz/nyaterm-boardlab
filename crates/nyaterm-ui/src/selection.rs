@@ -307,15 +307,17 @@ impl RenderOnce for NyaCheckbox {
                     .text_sm()
             })
             .when(self.menu_row, |this| {
-                this.h(px(28.))
-                    .px_2()
-                    .items_center()
-                    .rounded(px(4.))
-                    .text_xs()
-                    .when(!self.disabled, |this| {
-                        this.cursor_pointer()
-                            .hover(|style| style.bg(cx.theme().list_hover))
-                    })
+                this.h(px(
+                    crate::sizing::window_ui_metrics(window, cx).menu_row_height()
+                ))
+                .px_2()
+                .items_center()
+                .rounded(px(5.))
+                .text_size(crate::typography::UI_COMPACT_REMS)
+                .when(!self.disabled, |this| {
+                    this.cursor_pointer()
+                        .hover(|style| style.bg(cx.theme().list_hover))
+                })
             })
             .gap_2()
             .line_height(gpui::relative(1.))
@@ -347,7 +349,7 @@ impl RenderOnce for NyaCheckbox {
                 gpui::div()
                     .flex_none()
                     .whitespace_nowrap()
-                    .text_size(px(11.))
+                    .text_size(crate::typography::UI_MICRO_REMS)
                     .text_color(cx.theme().muted_foreground)
                     .child(detail),
             );
@@ -506,6 +508,7 @@ impl NyaSelectItem {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
+                        .debug_selector(|| "nya-select-current-label".into())
                         .child(self.label.clone()),
                 )
                 .child(
@@ -870,6 +873,8 @@ impl Render for NyaSelectState {
         self.sync_component(window, cx);
         Select::new(&state)
             .with_size(form_control_size())
+            .text_size(crate::typography::UI_BODY_REMS)
+            .line_height(gpui::relative(1.5))
             .h(px(
                 crate::sizing::window_ui_metrics(window, cx).form_control_height()
             ))
@@ -947,6 +952,8 @@ impl RenderOnce for NyaSelect {
         let input_surface = input_surface_color(cx);
         let select = Select::new(&state)
             .with_size(form_control_size())
+            .text_size(crate::typography::UI_BODY_REMS)
+            .line_height(gpui::relative(1.5))
             .h(px(metrics.form_control_height()))
             .appearance(appearance)
             .when(appearance, |this| this.bg(input_surface))
@@ -974,6 +981,7 @@ impl RenderOnce for NyaSelect {
                         .bottom_0()
                         .left(px(12.))
                         .right(px(32.))
+                        .text_size(crate::typography::UI_BODY_REMS)
                         .flex()
                         .items_center()
                         .min_w_0()

@@ -425,6 +425,7 @@ fn editor(group_id: Option<&str>, pending_group_name: Option<&str>) -> Connectio
         rdp_clipboard: Default::default(),
         rdp_redirection: Default::default(),
         rdp_reconnect: Default::default(),
+        rdp_swap_control_command: false,
 
         vnc_security: Default::default(),
         vnc_display: Default::default(),
@@ -508,6 +509,7 @@ fn editor(group_id: Option<&str>, pending_group_name: Option<&str>) -> Connectio
         telnet_auto_login_failure_prompt_regex: String::new(),
         telnet_auto_login_max_retries: "0".to_string(),
         post_login_enabled: false,
+        post_login_interpret_escapes: false,
         post_login_command: String::new(),
         post_login_delay_ms: "0".to_string(),
 
@@ -1028,6 +1030,7 @@ fn post_login_editor_preserves_edits_across_navigation_and_saves_only_with_short
         app.update(cx, |app, cx| {
             let mut draft = editor(None, None);
             draft.post_login_enabled = true;
+            draft.post_login_interpret_escapes = true;
             draft.post_login_command = "echo hello".into();
             app.connection_state.begin_editor(draft);
             app.connection_state.build_editor_fields(cx);
@@ -1055,6 +1058,7 @@ fn post_login_editor_preserves_edits_across_navigation_and_saves_only_with_short
         let draft = app.read(cx).connection_state.active_editor_draft().unwrap();
         assert_eq!(draft.section, ConnectionEditorSection::PostLogin);
         assert!(draft.field_errors.is_empty());
+        assert!(draft.post_login_interpret_escapes);
         assert_eq!(draft.post_login_command, "echo hello\n\n");
     });
     for section in [
@@ -1091,6 +1095,7 @@ fn post_login_editor_preserves_edits_across_navigation_and_saves_only_with_short
     draw_editor(&app, vcx);
     vcx.update(|_, cx| {
         let draft = app.read(cx).connection_state.active_editor_draft().unwrap();
+        assert!(draft.post_login_interpret_escapes);
         assert_eq!(draft.post_login_command, "echo hello\n\n");
         assert!(
             draft
@@ -2404,6 +2409,7 @@ fn connection_editor_categories_fit_wide_and_compact_viewports() {
                             },
                         ];
                         draft.post_login_enabled = true;
+                        draft.post_login_interpret_escapes = true;
                         draft.ssh_algorithm_mode = "custom".into();
                         draft.rdp_display.mode = "custom".into();
                         app.connection_state.begin_editor(draft);
@@ -2543,6 +2549,35 @@ fn connection_editor_test_button_probes_a_telnet_draft_without_saving(cx: &mut T
             "a test must not close or save the draft"
         );
     });
+}
+
+#[gpui::test]
+fn category_navigation_keeps_the_hand_cursor_across_each_button(cx: &mut TestAppContext) {
+    let test_dir = TestConfigDir::new("nyaterm-editor-navigation-cursor");
+    let (app, vcx) = hosted_editor(cx, test_dir.path(), 900., 680., 12.);
+    let nav = vcx.debug_bounds("connection-editor-navigation").unwrap();
+    // Move from the label into the empty part of the selected and next rows.
+    for y in [32., 76.] {
+        for x in [30., 130.] {
+            let position = nav.origin + point(px(x), px(y));
+            let assert_hand = |vcx: &VisualTestContext| {
+                vcx.cx.read(|cx| {
+                    assert_eq!(
+                        cx.debug_state()["windows"][0]["cursor_style"],
+                        "PointingHand",
+                        "at {position:?}"
+                    );
+                })
+            };
+            vcx.simulate_mouse_move(position, None, Modifiers::default());
+            assert_hand(vcx);
+            vcx.run_until_parked();
+            vcx.executor()
+                .advance_clock(std::time::Duration::from_millis(800));
+            draw_editor(&app, vcx);
+            assert_hand(vcx);
+        }
+    }
 }
 
 #[gpui::test]

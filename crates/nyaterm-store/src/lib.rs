@@ -22,8 +22,8 @@ pub use runtime::{
 };
 
 pub use storage::{
-    ConfigBackupInfo, ConnectionStore, KnownHostCheck, KnownHostEntry, RdpCertificateMetadata,
-    RdpKnownHostCheck, RemoteFileBackendCache, RemoteFileBackendCacheEntry,
+    ConfigBackupInfo, ConnectionStore, KnownHostCheck, KnownHostEntry, PreparedPortableImport,
+    RdpCertificateMetadata, RdpKnownHostCheck, RemoteFileBackendCache, RemoteFileBackendCacheEntry,
     SkippedConnectionRecord, StorageError, ThemeCommitOutcome, WorkspaceStartupRestore,
 };
 
@@ -193,6 +193,25 @@ mod tests {
             crate::portable_codec::decode_sync_pointer(&std::fs::read(legacy_path).unwrap())
                 .unwrap(),
             pointer
+        );
+    }
+
+    #[test]
+    fn in_memory_connection_store_round_trips_without_touching_disk() {
+        let dir = nyaterm_core::test_support::TestTempDir::new("nyaterm-in-memory-store");
+        let config_dir = dir.join("config");
+        let store = crate::ConnectionStore::open_in_memory(&config_dir).unwrap();
+        assert!(
+            !config_dir.exists(),
+            "in-memory store must not materialize config_dir"
+        );
+        let mut settings = store.load_app_settings_summary().unwrap();
+        settings.ui_font_size += 2;
+        let saved = store.save_appearance_settings(&settings).unwrap();
+        assert_eq!(saved.ui_font_size, settings.ui_font_size);
+        assert!(
+            !store.db_path().exists(),
+            "in-memory store must not create nyaterm.redb"
         );
     }
 }

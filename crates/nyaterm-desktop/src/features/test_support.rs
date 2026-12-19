@@ -63,6 +63,7 @@ pub(crate) fn android_session_config_for_test(
     directory: &str,
 ) -> crate::models::session::AndroidSessionConfig {
     crate::models::session::AndroidSessionConfig {
+        temporary: false,
         access: crate::models::session::AndroidSessionAccess::Adb(Box::new(
             crate::models::session::AdbSessionAccess {
                 binding: nyaterm_android::adb::client::DeviceBinding {
@@ -185,6 +186,7 @@ fn app_with_visible_session(
         app.session.register_session_metadata(
             session_id,
             SessionRuntimeMetadata {
+                temporary_encoding: None,
                 confirmed_ssh_runtime_mode: None,
                 pending_ssh_startup_command: None,
                 ssh_config,
@@ -241,5 +243,53 @@ pub(crate) fn editor_document(
         error: None,
         backup_warning_path: None,
         focused_field: crate::models::TransferEditorField::Content,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+
+    use crate::features::test_support::app_with_visible_local_session;
+    use crate::test_support::{TestAppCleanup, TestConfigDir};
+
+    #[test]
+    fn default_test_app_uses_in_memory_store_while_live_and_honors_preseeded_redb() {
+        let fresh = TestConfigDir::new("nyaterm-in-memory-app");
+        {
+            let mut cx = TestAppContext::single();
+            let _cleanup = TestAppCleanup::new(&cx);
+            let app = app_with_visible_local_session(&mut cx, fresh.path(), "s1");
+            assert!(
+                !fresh.path().join("config/nyaterm.redb").exists(),
+                "fresh test app should keep its store in memory instead of writing redb"
+            );
+            let loaded = cx.read_entity(&app, |app, _| {
+                app.store_blocking_client()
+                    .request_fn(nyaterm_store::StoreDomain::Settings, |store| {
+                        store.load_app_settings_summary()
+                    })
+                    .expect("query in-memory test store")
+            });
+            assert!(loaded.ui_font_size > 0);
+        }
+
+        let seeded = TestConfigDir::new("nyaterm-preseeded-app");
+        {
+            let store = nyaterm_store::ConnectionStore::open(seeded.path().join("config"))
+                .expect("seed disk store");
+            let mut settings = store.load_app_settings_summary().expect("load settings");
+            settings.ui_font_size = 23;
+            store
+                .save_appearance_settings(&settings)
+                .expect("persist seeded font size");
+        }
+        {
+            let mut cx = TestAppContext::single();
+            let _cleanup = TestAppCleanup::new(&cx);
+            let app = app_with_visible_local_session(&mut cx, seeded.path(), "s2");
+            let font_size = cx.read_entity(&app, |app, _| app.settings.summary().ui_font_size);
+            assert_eq!(font_size, 23);
+        }
     }
 }

@@ -242,12 +242,16 @@ impl NyaTermApp {
         // Typing must reach the page. Without this the keystrokes stay in a
         // terminal that is no longer visible, which reads as "the browser tab is
         // frozen".
-        if let Some(tab) = self.browser.get(id)
-            && let Some(helper) = tab.helper.as_ref()
-        {
-            let _ = helper.send(BrowserCommand::Focus);
-        }
+        self.request_browser_focus(id);
         cx.notify();
+    }
+
+    pub(in crate::features) fn request_browser_focus(&mut self, id: &str) -> bool {
+        let Some(tab) = self.browser.get_mut(id) else {
+            return false;
+        };
+        tab.focus_pending = true;
+        tab.helper.is_some()
     }
 
     /// Closes a browser tab and its helper.
@@ -339,7 +343,9 @@ impl NyaTermApp {
     ///
     /// The box is only rewritten when it still shows the address it was given:
     /// a user who is halfway through typing must not have the line replaced by a
-    /// redirect that was already in flight.
+    /// redirect that was already in flight. An empty address is never written:
+    /// a failed load reports one, and the box must keep the page the user was
+    /// trying to reach.
     pub(in crate::features) fn sync_browser_address(
         &mut self,
         id: &str,
@@ -349,7 +355,7 @@ impl NyaTermApp {
         let Some(tab) = self.browser.get_mut(id) else {
             return;
         };
-        if tab.address_shown == url {
+        if url.is_empty() || tab.address_shown == url {
             return;
         }
         tab.address_shown = url.to_string();

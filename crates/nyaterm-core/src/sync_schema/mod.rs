@@ -232,6 +232,8 @@ pub const PREFERENCE_FIELDS: &[(&str, &str)] = &[
     ("appearance", "dark_theme"),
     ("appearance", "font_family"),
     ("appearance", "font_size"),
+    ("appearance", "line_height_percent"),
+    ("appearance", "letter_spacing_tenths"),
     ("appearance", "font_weight"),
     ("appearance", "font_weight_bold"),
     ("appearance", "cursor_style"),
@@ -245,6 +247,14 @@ pub fn valid_preference(id: &str, value: &Value) -> bool {
         "appearance/font_size" => value
             .as_u64()
             .is_some_and(|size| (1..=u16::MAX as u64).contains(&size)),
+        "appearance/line_height_percent" => value
+            .as_u64()
+            .and_then(|v| u16::try_from(v).ok())
+            .is_some_and(|v| crate::models::settings::TERMINAL_LINE_HEIGHT_PERCENT.contains(&v)),
+        "appearance/letter_spacing_tenths" => value
+            .as_i64()
+            .and_then(|v| i16::try_from(v).ok())
+            .is_some_and(|v| crate::models::settings::TERMINAL_LETTER_SPACING_TENTHS.contains(&v)),
         "appearance/font_weight" | "appearance/font_weight_bold" => value
             .as_u64()
             .is_some_and(|weight| matches!(weight, 300 | 400 | 500 | 600 | 700 | 800)),
@@ -289,6 +299,8 @@ pub fn is_default_preference(resource: &SyncResourceId, value: &SyncValue) -> bo
     let field = match field {
         "font_family" => "terminal_font_family",
         "font_size" => "terminal_font_size",
+        "line_height_percent" => "terminal_line_height_percent",
+        "letter_spacing_tenths" => "terminal_letter_spacing_tenths",
         "font_weight" => "terminal_font_weight",
         "font_weight_bold" => "terminal_font_weight_bold",
         field => field,
@@ -476,7 +488,7 @@ fn project_connection(source: &Value) -> Result<Value, String> {
         }
     }
     if let Some(post_login) = source.get("post_login").filter(|value| !value.is_null()) {
-        result["post_login"] = pick(post_login, &["enabled", "command", "delay_ms"]);
+        result["post_login"] = pick(post_login, POST_LOGIN_FIELDS);
     }
     if kind == "serial" {
         result["serial"] = pick(source, connection_fields("serial"));
@@ -656,9 +668,9 @@ pub fn apply_record(kind: &str, original: &Value, projected: &Value) -> Result<V
         } else if kind == "connection" && field == "post_login" {
             let before = original
                 .get(field)
-                .map(|value| pick(value, &["enabled", "command", "delay_ms"]))
+                .map(|value| pick(value, POST_LOGIN_FIELDS))
                 .unwrap_or_else(|| serde_json::json!({}));
-            let after = pick(value, &["enabled", "command", "delay_ms"]);
+            let after = pick(value, POST_LOGIN_FIELDS);
             result[field] =
                 overlay_classified(original.get(field).unwrap_or(&Value::Null), &before, &after);
         } else if kind == "theme" && field == "colors" {
@@ -779,6 +791,8 @@ fn overlay_classified(original: &Value, before: &Value, after: &Value) -> Value 
 
 const SERIAL_CONNECT_PROMPT_FIELDS: &[&str] = &["port", "baud_rate"];
 
+const POST_LOGIN_FIELDS: &[&str] = &["enabled", "command", "delay_ms", "interpret_escapes"];
+
 fn connection_fields(field: &str) -> &'static [&'static str] {
     match field {
         "ftp" => &[
@@ -868,7 +882,7 @@ fn connection_fields(field: &str) -> &'static [&'static str] {
             "auto_fill_otp",
         ],
         "network" => &["proxy_id", "proxy_jump_id", "host_key_alias"],
-        "post_login" => &["enabled", "command", "delay_ms"],
+        "post_login" => POST_LOGIN_FIELDS,
         _ => &[],
     }
 }

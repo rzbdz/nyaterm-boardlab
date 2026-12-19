@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use gpui::TestAppContext;
 use nyaterm_core::{
@@ -8,7 +9,8 @@ use nyaterm_core::{
 use super::persistence::SettingsPersistenceDomain;
 use super::search_engines::SearchEngineMenu;
 use super::{
-    SettingsFeatureFocus, SettingsFeatureInit, SettingsFeatureState, UiLayoutSettingsUpdate,
+    KeybindingRecordingMode, SettingsFeatureFocus, SettingsFeatureInit, SettingsFeatureState,
+    UiLayoutSettingsUpdate,
 };
 use crate::features::{
     FontAvailability, FontAvailabilityReason, FontCatalogEntry, FontCatalogSnapshot,
@@ -317,7 +319,7 @@ fn settings_owner_clamps_terminal_and_remote_transitions() {
     state.summary.ui_process_manager_interval = 3;
     state.summary.ui_docker_manager_interval = 120;
 
-    state.set_terminal_scrollback_lines(0);
+    state.set_terminal_scrollback_lines(1);
     state.set_terminal_keep_alive_interval(700);
     state.set_remote_stats_interval(0);
     state.set_process_manager_interval(0);
@@ -491,11 +493,29 @@ fn settings_owner_admits_and_finishes_prompts_by_identity() {
 
     assert!(state.begin_snapshot_password_prompt(SnapshotPasswordPromptKind::Import));
     assert!(!state.begin_snapshot_password_prompt(SnapshotPasswordPromptKind::Export));
-    assert!(state.apply_snapshot_password_input("secret".to_string()));
+    assert_eq!(
+        state.apply_snapshot_password_input("secret".to_string()),
+        Some(SnapshotPasswordPromptKind::Import)
+    );
     let prompt = state.take_snapshot_password_prompt().expect("prompt");
     assert_eq!(prompt.kind, SnapshotPasswordPromptKind::Import);
     assert_eq!(prompt.value.expose_secret(), "secret");
     assert!(!state.snapshot_password_prompt_active());
+}
+
+#[test]
+fn settings_owner_tracks_pending_portable_import_path() {
+    let mut state = settings_state();
+    assert!(state.pending_portable_import_path().is_none());
+
+    state.set_pending_portable_import_path(PathBuf::from("C:/backups/config.nya"));
+    assert_eq!(
+        state.pending_portable_import_path(),
+        Some(PathBuf::from("C:/backups/config.nya"))
+    );
+
+    state.end_snapshot_dialog();
+    assert!(state.pending_portable_import_path().is_none());
 }
 
 #[test]
@@ -518,21 +538,25 @@ fn settings_owner_restores_snapshot_prompt_after_empty_password() {
 #[test]
 fn settings_owner_keeps_keybinding_recording_and_search_atomic() {
     let mut state = settings_state();
-    state.begin_keybinding_recording(crate::shortcuts::ShortcutId::TerminalCopy);
-    state.set_pending_keybinding(Some(
-        crate::shortcuts::ShortcutBinding::parse("ctrl+shift+c").unwrap(),
-    ));
+    let shortcut_id = crate::shortcuts::ShortcutId::TerminalCopy;
+    state.begin_keybinding_recording(shortcut_id, KeybindingRecordingMode::Append);
+    state.set_pending_keybinding(crate::shortcuts::ShortcutBinding::parse("ctrl+shift+c").unwrap());
     state.set_keybinding_search("copy".to_string());
     let interaction = state.keybinding_presentation();
-    assert_eq!(interaction.recording_id.as_deref(), Some("terminal.copy"));
-    assert_eq!(interaction.pending_keys.as_deref(), Some("ctrl+shift+c"));
+    let recording = interaction.recording.unwrap();
+    assert_eq!(recording.shortcut_id, shortcut_id);
+    assert_eq!(recording.mode, KeybindingRecordingMode::Append);
+    assert_eq!(
+        interaction.pending_binding.unwrap().canonical(),
+        "ctrl+shift+c"
+    );
     assert_eq!(interaction.search_draft, "copy");
 
     state.cancel_keybinding_recording();
     state.clear_keybinding_search();
     let interaction = state.keybinding_presentation();
-    assert_eq!(interaction.recording_id, None);
-    assert_eq!(interaction.pending_keys, None);
+    assert_eq!(interaction.recording, None);
+    assert_eq!(interaction.pending_binding, None);
     assert!(interaction.search_draft.is_empty());
 }
 

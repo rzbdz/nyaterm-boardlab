@@ -158,6 +158,7 @@ pub(in crate::features) struct TransferBrowserView<'a> {
     pub sort_column: FileBrowserSortColumn,
     pub sort_direction: FileBrowserSortDirection,
     pub column_widths: TransferBrowserColumnWidths,
+    pub manual_columns: &'a [FileBrowserSortColumn],
     pub column_resize: &'a Option<TransferBrowserColumnResizeState>,
     pub selected_remote_path: &'a Option<String>,
     pub selected_remote_paths: &'a HashSet<String>,
@@ -209,6 +210,7 @@ pub(super) struct TransferBrowserState {
     pub(super) sort_column: FileBrowserSortColumn,
     pub(super) sort_direction: FileBrowserSortDirection,
     pub(super) column_widths: TransferBrowserColumnWidths,
+    pub(super) manual_columns: Vec<FileBrowserSortColumn>,
     pub(super) column_resize: Option<TransferBrowserColumnResizeState>,
     pub(super) selected_remote_path: Option<String>,
     pub(super) selected_remote_paths: HashSet<String>,
@@ -440,6 +442,7 @@ impl TransferFeatureState {
                 sort_column: FileBrowserSortColumn::Name,
                 sort_direction: FileBrowserSortDirection::Ascending,
                 column_widths: TransferBrowserColumnWidths::default(),
+                manual_columns: Vec::new(),
                 column_resize: None,
                 selected_remote_path: None,
                 selected_remote_paths: HashSet::new(),
@@ -982,8 +985,8 @@ impl TransferFeatureState {
         self.file_ops.rename_focus_pending
     }
 
-    pub(in crate::features) fn pending_rename_input_id(&self) -> Option<String> {
-        self.file_ops.pending_rename_input_id()
+    pub(in crate::features) fn pending_rename_focus(&self) -> Option<(String, usize)> {
+        self.file_ops.pending_rename_focus()
     }
 
     pub(in crate::features) fn finish_rename_focus(&mut self) {
@@ -1702,11 +1705,16 @@ impl TransferFileOpsState {
         self.rename_focus_pending = self.rename.is_some();
     }
 
-    fn pending_rename_input_id(&self) -> Option<String> {
+    fn pending_rename_focus(&self) -> Option<(String, usize)> {
         self.rename_focus_pending
             .then_some(self.rename.as_ref())
             .flatten()
-            .map(|state| format!("transfer.rename.{}", state.old_path))
+            .map(|state| {
+                (
+                    format!("transfer.rename.{}", state.old_path),
+                    state.selection_end,
+                )
+            })
     }
 
     fn properties_matches(&self, session_id: Option<&str>, remote_path: Option<&str>) -> bool {

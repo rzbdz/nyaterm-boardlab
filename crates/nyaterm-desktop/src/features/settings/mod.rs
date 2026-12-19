@@ -3,10 +3,12 @@
 mod catalog;
 mod config_runtime;
 mod configuration_replacement;
+pub(in crate::features) mod key_tools;
 mod lock_diagnostics_runtime;
 mod security_runtime;
 mod security_state;
 mod settings_runtime;
+pub(in crate::features) mod spacing;
 mod state;
 pub(in crate::features) mod theme_designer;
 
@@ -16,8 +18,8 @@ pub(in crate::features) use security_state::{
     SecurityCatalogState, SecurityFeatureFocus, SecurityFeatureState,
 };
 pub(in crate::features) use state::{
-    KeybindingPresentationState, KeywordHighlightPresentationState, SearchEngineMenu,
-    SearchEnginePresentationState, SettingsDraftSnapshot, SettingsFeatureFocus,
+    KeybindingPresentationState, KeybindingRecordingMode, KeywordHighlightPresentationState,
+    SearchEngineMenu, SearchEnginePresentationState, SettingsDraftSnapshot, SettingsFeatureFocus,
     SettingsFeatureInit, SettingsFeatureState, SettingsPersistenceDomain,
     SettingsWorkspaceLayoutDraft, UiLayoutSettingsUpdate, WorkspaceLayoutPreferenceDraft,
 };

@@ -13,7 +13,9 @@ use rust_i18n::t;
 
 use super::components::{ai_send_button, execution_mode_label};
 use super::layout::COMPOSER_HEIGHT_MAX;
-use super::{AI_COMPOSER_RESIZE_HANDLE_ID, AiPanel, AiPanelSnapshot, ai_agent_status_badge};
+use super::{
+    AI_COMPOSER_RESIZE_HANDLE_ID, AiPanel, AiPanelSnapshot, ComposerPicker, ai_agent_status_badge,
+};
 use crate::features::view_widgets::{APP_OVERLAY_PRIORITY, horizontal_resize_handle_borderless};
 
 const CONTROL_HEIGHT: f32 = 28.;
@@ -58,7 +60,31 @@ impl AiPanel {
                 t!("menu.copy").into(),
                 t!("menu.paste").into(),
                 t!("menu.selectAll").into(),
-            ])
+            ]);
+        // The multiline editor consumes movement and indentation actions before
+        // the parent receives key events. Only a visible picker owns these keys.
+        let picker_active = snapshot.enabled
+            && !snapshot.running
+            && snapshot.mention_open
+            && !snapshot.mention_candidates.is_empty();
+        let prompt_input = prompt_input
+            .when(picker_active, |input| {
+                input.on_vertical_navigation(cx.listener(|panel, down, _, cx| {
+                    let key = if *down { "down" } else { "up" };
+                    panel.with_app(cx, |app, cx| app.handle_ai_prompt_key(key, cx));
+                }))
+            })
+            .when(
+                picker_active && snapshot.picker != ComposerPicker::Sessions,
+                |input| {
+                    let panel = cx.entity();
+                    input.on_completion_tab(move |_, cx| {
+                        panel.update(cx, |panel, cx| {
+                            panel.with_app(cx, |app, cx| app.handle_ai_prompt_key("tab", cx))
+                        })
+                    })
+                },
+            )
             .into_any_element();
         let model_search_input = snapshot.model_search_input.as_ref().map(|field| {
             NyaSearchInput::new("ai-model-search", field)
@@ -155,6 +181,7 @@ impl AiPanel {
             nyaterm_ai_gpui::composer::session_controls(mode_controls.into_any_element());
 
         let prompt_index = usize::from(snapshot.quoted_text.is_some())
+            + usize::from(!snapshot.note_refs.is_empty())
             + usize::from(!snapshot.target_sessions.is_empty())
             + usize::from(!snapshot.attachments.is_empty());
         let body_entity = cx.weak_entity();
@@ -197,6 +224,28 @@ impl AiPanel {
                     })
                 });
             })
+            .when(!snapshot.note_refs.is_empty(), |this| {
+                this.child(div().flex().flex_wrap().gap_1().children(
+                    snapshot.note_refs.iter().map(|(id, title)| {
+                        let open = id.clone();
+                        let remove = id.clone();
+                        nyaterm_ai_gpui::knowledge::note_chip(
+                            id,
+                            title,
+                            cx.listener(move |panel, _, _, cx| {
+                                panel
+                                    .with_app(cx, |app, cx| app.open_note_editor(open.clone(), cx));
+                            }),
+                            cx.listener(move |panel, _, _, cx| {
+                                panel.with_app(cx, |app, cx| {
+                                    app.ai.toggle_note_ref(remove.clone(), String::new());
+                                    app.defer_ai_panel_snapshot_flush(cx);
+                                });
+                            }),
+                        )
+                    }),
+                ))
+            })
             .when_some(snapshot.quoted_text.clone(), |this, quoted_text| {
                 this.child(self.ai_quote_bar(palette, quoted_text, cx))
             })
@@ -235,7 +284,7 @@ impl AiPanel {
             .when(snapshot.file_action_ready, |this| {
                 this.child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                         .text_color(rgb(palette.warning))
                         .child(t!("ai.fileActionReady")),
                 )

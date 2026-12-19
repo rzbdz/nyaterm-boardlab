@@ -49,7 +49,7 @@ impl NyaTermApp {
                     // Interceptors run before GPUI's keymap, so this is the only place
                     // that can keep a key being recorded (Ctrl+W, Ctrl+Shift+W, ...)
                     // from also firing the action already bound to it.
-                    if this.settings.keybinding_recording_id().is_some() {
+                    if this.settings.keybinding_recording().is_some() {
                         if !this.settings.keybinding_focus().is_focused(window) {
                             return false;
                         }
@@ -75,6 +75,9 @@ impl NyaTermApp {
                         .is_some_and(|main| main.window_id() == window_id);
                     if !main_window && !editor_window {
                         return false;
+                    }
+                    if main_window && this.try_focus_security_search(&event.keystroke, window, cx) {
+                        return true;
                     }
                     let Some(invocation) = crate::shortcuts::resolve_shortcut_invocation(
                         &event.keystroke,

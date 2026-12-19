@@ -109,6 +109,20 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release_channel.stage(self.store, self.dist, self.version)
 
+    def test_candidate_notes_must_match_both_manifests_before_upload(self):
+        for name in ("latest.json", "downloads.json"):
+            path = self.dist / name
+            original = path.read_bytes()
+            data = json.loads(original)
+            data["notes"] = "旧说明"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with patch.object(release_channel, "release", return_value=self.info), \
+                    patch.object(release_channel, "gh") as gh:
+                with self.assertRaisesRegex(ValueError, "release notes differ"):
+                    release_channel.stage_github(self.dist, self.version)
+                gh.assert_not_called()
+            path.write_bytes(original)
+
     def test_github_staging_reads_back_new_assets_and_rejects_different_existing_bytes(self):
         assets = {}
         def gh(*args):
@@ -222,6 +236,41 @@ class DeliveryTests(unittest.TestCase):
         path.unlink()
         with self.assertRaisesRegex(ValueError, "incomplete v2"):
             release_provenance.verify_v2(self.dist, records, self.sha, self.version, "123")
+
+    def test_repaired_packages_require_the_correct_run_and_focal_config(self):
+        records = self.root / "records"
+        records.mkdir()
+        checkout = self.root / "checkout"
+        gate = checkout / "scripts/compat/linux-focal/package.py"
+        gate.parent.mkdir(parents=True)
+        for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/compat/linux-focal/Dockerfile"):
+            shutil.copyfile(artifact_catalog.ROOT / name, checkout / name)
+        gate.write_text("original")
+        plan = {"source_run_id": "123", "repair_run_id": "456",
+                "rebuilt": ["macos-x64", "linux-arm64-glibc231"]}
+        for target, variant in artifact_catalog.packages(self.version, include_focal=True):
+            focal = (target, variant) == ("aarch64-unknown-linux-gnu", "glibc231")
+            rebuilt = focal or target == "x86_64-apple-darwin"
+            gate.write_text("patched" if focal else "original")
+            value = release_provenance.record_v2(
+                self.dist, target, self.sha, self.version, "456" if rebuilt else "123",
+                variant=variant, compiler=f"rustc {artifact_catalog.toolchain()} (fixture)", root=checkout)
+            (records / f"{target}-{variant}.json").write_text(json.dumps(value))
+        gate.write_text("original")
+
+        def verify(repair):
+            release_provenance.verify_v2(self.dist, records, self.sha, self.version, "456",
+                                         root=checkout, repair=repair)
+
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            verify(plan)
+        with patch("release_recovery.repair_focal_gate", side_effect=lambda path: path.write_text("patched")):
+            verify(plan)
+            for changes in ({"source_run_id": "124"}, {"repair_run_id": "457"},
+                            {"rebuilt": ["linux-arm64-glibc231"]}, {"rebuilt": ["linux-arm64"]}):
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    verify(plan | changes)
+            self.assertEqual(gate.read_text(), "original")
 
     def test_contract_hash_is_independent_of_checkout_line_endings(self):
         path = self.root / "contract"

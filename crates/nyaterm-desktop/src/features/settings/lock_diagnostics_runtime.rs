@@ -60,6 +60,8 @@ impl NyaTermApp {
         } else {
             self.security.activate_screen_lock(String::new());
         }
+        self.sync_terminal_attention(window.is_window_active(), cx);
+        self.shell.sync_window_attention(window, false, false);
         if self.commands.automation.window.is_open_or_pending() {
             self.close_automation_window(cx);
         }
@@ -67,6 +69,7 @@ impl NyaTermApp {
         self.forget_text_inputs("security.unlock.password");
         self.forget_text_inputs("security.editor.");
         self.connection_state.clear_editor_secrets(cx);
+        self.dismiss_snapshot_prompts(cx);
         window.close_all_nya_dialogs(cx);
         self.forget_text_inputs("lock-screen.password");
         self.shell.set_status("screen locked".to_string());

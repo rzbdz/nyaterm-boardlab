@@ -87,6 +87,7 @@ pub(in crate::features::connections::connection_runtime) fn apply_session_defaul
     editor.ssh_algorithm_macs = defaults.ssh_algorithm_macs.clone();
     editor.ssh_algorithm_host_keys = defaults.ssh_algorithm_host_keys.clone();
     editor.post_login_enabled = defaults.post_login_enabled;
+    editor.post_login_interpret_escapes = defaults.post_login_interpret_escapes;
     editor.post_login_command = defaults.post_login_command.clone();
     editor.post_login_delay_ms = defaults.post_login_delay_ms.clone();
     editor.raw_tcp_cli = defaults.raw_tcp_cli;
@@ -117,6 +118,7 @@ pub(in crate::features::connections::connection_runtime) fn apply_session_defaul
     editor.parity = defaults.parity.clone();
     editor.flow_control = defaults.flow_control;
     editor.stop_bits = defaults.stop_bits.clone();
+    editor.rdp_backend = defaults.rdp_backend.clone();
     editor.rdp_security = defaults.rdp_security.clone();
     editor.rdp_display = defaults.rdp_display.clone();
     editor.rdp_clipboard = defaults.rdp_clipboard.clone();

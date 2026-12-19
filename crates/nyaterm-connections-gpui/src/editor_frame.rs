@@ -2,7 +2,7 @@ use nyaterm_ui::NYA_FORM_CONTROL_HEIGHT_PX as EDITOR_CONTROL_HEIGHT_PX;
 
 use crate::models::{ConnectionEditorSection, ConnectionKindTab};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, IntoElement, KeyDownEvent, SharedString, Window, div,
+    AnyElement, Context, Entity, IntoElement, KeyDownEvent, SharedString, Window, div,
     prelude::{FluentBuilder, InteractiveElement, ParentElement, Styled},
     px, rgb, rgba,
 };
@@ -143,6 +143,7 @@ pub fn connection_editor_frame<H: EditorFrameHost>(
             .full_width()
             .height(px(40.))
             .label_left()
+            .cursor_pointer()
             .tooltip(section.label())
             .selected(chrome.section == section)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -179,8 +180,8 @@ pub fn connection_editor_frame<H: EditorFrameHost>(
                 div()
                     .px_4()
                     .pt_4()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight(700.))
+                    .text_size(nyaterm_ui::typography::UI_SUBTITLE_REMS)
+                    .font_weight(nyaterm_ui::typography::UI_WEIGHT_HEADING)
                     .text_color(rgb(palette.text))
                     .child(title),
             )
@@ -248,7 +249,7 @@ pub fn connection_editor_frame<H: EditorFrameHost>(
                     .border_color(rgb(palette.danger))
                     .bg(rgba((palette.danger << 8) | 0x18))
                     .p_2()
-                    .text_size(px(12.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.danger))
                     .child(error),
             )

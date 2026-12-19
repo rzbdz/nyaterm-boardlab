@@ -127,7 +127,7 @@ impl NyaTermApp {
                     .child(
                         div()
                             .text_sm()
-                            .font_weight(FontWeight(800.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.text))
                             .child(t!("tabCtx.setColor")),
                     )
@@ -213,7 +213,7 @@ impl NyaTermApp {
                             .col_span(columns)
                             .mt_2()
                             .text_sm()
-                            .font_weight(FontWeight(700.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.text))
                             .child(NyaSelectableText::new(
                                 SharedString::from(format!("session-info-section-{index}")),
@@ -369,7 +369,7 @@ impl NyaTermApp {
                                     .child(
                                         div()
                                             .text_sm()
-                                            .font_weight(FontWeight(800.))
+                                            .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(palette.text))
                                             .child(t!("tabCtx.sessionInfo")),
                                     )
@@ -520,7 +520,7 @@ impl NyaTermApp {
             .when(command_draft.trim().is_empty(), |this| {
                 this.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .text_color(rgb(palette.danger))
                         .child(t!("tabCtx.commandRequired")),
                 )
@@ -548,8 +548,8 @@ mod tests {
         let app = app_with_visible_local_session(cx, root, "remote");
         cx.update_entity(&app, |app, cx| {
             app.sync_component_theme(cx);
-            app.session.metadata_mut("remote").unwrap().launch_config =
-                SessionLaunchConfig::Rdp(RdpSessionConfig {
+            app.session.metadata_mut("remote").unwrap().launch_config = SessionLaunchConfig::Rdp(
+                RdpSessionConfig {
                     relay: None,
                     backend: Default::default(),
                     windows_authentication: None,
@@ -566,7 +566,9 @@ mod tests {
                     clipboard: Default::default(),
                     reconnect: Default::default(),
                     redirection: Default::default(),
-                });
+                }
+                .into(),
+            );
         });
         app
     }

@@ -301,36 +301,34 @@ impl SettingsPanel {
                             .into_any_element(),
                             cx,
                         ))
-                        .when(suggestions_enabled, |this| {
-                            this.child(settings_search_item(
-                                "settings.commandSuggestionsMinChars",
-                                settings_preference_row(
-                                    palette,
-                                    self.content_width,
-                                    t!("settings.commandSuggestionsMinChars"),
-                                    None,
-                                    self.existing_number_input_box(
-                                        "settings.number.command-suggestion-min-chars",
-                                    ),
-                                )
-                                .into_any_element(),
-                                cx,
-                            ))
-                            .child(settings_search_item(
-                                "settings.commandSuggestionsMaxChars",
-                                settings_preference_row(
-                                    palette,
-                                    self.content_width,
-                                    t!("settings.commandSuggestionsMaxChars"),
-                                    None,
-                                    self.existing_number_input_box(
-                                        "settings.number.command-suggestion-max-chars",
-                                    ),
-                                )
-                                .into_any_element(),
-                                cx,
-                            ))
-                        })
+                        .child(settings_search_item(
+                            "settings.commandSuggestionsMinChars",
+                            settings_preference_row(
+                                palette,
+                                self.content_width,
+                                t!("settings.commandSuggestionsMinChars"),
+                                None,
+                                self.existing_number_input_box(
+                                    "settings.number.command-suggestion-min-chars",
+                                ),
+                            )
+                            .into_any_element(),
+                            cx,
+                        ))
+                        .child(settings_search_item(
+                            "settings.commandSuggestionsMaxChars",
+                            settings_preference_row(
+                                palette,
+                                self.content_width,
+                                t!("settings.commandSuggestionsMaxChars"),
+                                None,
+                                self.existing_number_input_box(
+                                    "settings.number.command-suggestion-max-chars",
+                                ),
+                            )
+                            .into_any_element(),
+                            cx,
+                        ))
                         .child(
                             div()
                                 .flex()
@@ -470,7 +468,7 @@ fn settings_field_meta(
         .min_w_0()
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
                 .font_weight(FontWeight(500.))
                 .text_color(rgb(palette.text))
                 .child(label),
@@ -478,7 +476,7 @@ fn settings_field_meta(
         .child(
             div()
                 .mt_1()
-                .text_size(px(11.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .text_color(rgb(palette.text_dimmed))
                 .child(desc),
         )

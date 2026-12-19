@@ -1,4 +1,4 @@
-use gpui::{Context, div, prelude::*};
+use gpui::{Context, Window, div, prelude::*};
 
 use super::super::terminal_action_prompt_text;
 use super::{
@@ -74,12 +74,13 @@ impl NyaTermApp {
 
     pub(in crate::features) fn tab_actions_overlay(
         &mut self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         if let Some(target @ crate::features::shell::tab_mouse::TabActionTarget::Start { .. }) =
             self.session.dialog_tab_actions_target().cloned()
         {
-            return self.start_tab_actions_menu(target, cx);
+            return self.start_tab_actions_menu(target, window, cx);
         }
         let palette = self.theme_palette();
         let Some(tab_root_id) = self
@@ -142,6 +143,7 @@ impl NyaTermApp {
                 visible_for_ai,
                 buffer_for_ai,
             },
+            window,
             cx,
         )
     }

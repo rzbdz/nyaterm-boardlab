@@ -15,6 +15,7 @@ impl NyaTermApp {
         state: &SendCommandBarViewState,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let metrics = self.effective_ui_metrics();
         let tab_id = state.send.tab_id;
         let palette = state.palette;
         let selection = match &state.send.target {
@@ -79,8 +80,8 @@ impl NyaTermApp {
             let is_active = state.send.target == target;
             let mut button = NyaButton::new(format!("send-command.target-mode-{index}"), name)
                 .variant(NyaButtonVariant::Ghost)
-                .height(px(28.))
-                .text_size(px(12.))
+                .height(px(metrics.table_row_height()))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .full_width()
                 .label_left()
                 .selected(is_active)
@@ -121,7 +122,7 @@ impl NyaTermApp {
             div()
                 .id("send-command.target-actions")
                 .debug_selector(|| "send-command.target-actions".into())
-                .h(px(24.))
+                .h(px(metrics.table_row_height()))
                 .w_full()
                 .min_w_0()
                 .px_2()
@@ -139,7 +140,7 @@ impl NyaTermApp {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                 .font_weight(FontWeight(600.))
                                 .text_color(rgb(palette.text_muted))
                                 .child(t!("serialSend.chooseSessions")),
@@ -151,7 +152,7 @@ impl NyaTermApp {
                                     .px_1p5()
                                     .rounded(px(99.))
                                     .bg(rgb(palette.surface))
-                                    .text_size(px(10.))
+                                    .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                                     .font_weight(FontWeight(600.))
                                     .text_color(rgb(palette.primary))
                                     .child(selected_count.to_string()),
@@ -175,7 +176,7 @@ impl NyaTermApp {
                                     .variant(NyaButtonVariant::Ghost)
                                     .small()
                                     .compact()
-                                    .height(px(22.))
+                                    .height(px(metrics.tree_input_height()))
                                     .disabled(state.is_sending || !any_available)
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -208,7 +209,7 @@ impl NyaTermApp {
                                     .variant(NyaButtonVariant::Ghost)
                                     .small()
                                     .compact()
-                                    .height(px(22.))
+                                    .height(px(metrics.tree_input_height()))
                                     .disabled(state.is_sending || selected_count == 0)
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -240,7 +241,7 @@ impl NyaTermApp {
             list = list.child(
                 div()
                     .px_2()
-                    .text_size(px(12.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .child(t!("serialSend.noTarget")),
             );
         }
@@ -325,7 +326,7 @@ impl NyaTermApp {
                                 .variant(NyaButtonVariant::Ghost)
                                 .small()
                                 .compact()
-                                .height(px(22.))
+                                .height(px(metrics.tree_input_height()))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if this.send_command.active_id() != tab_id
                                         || !this.session.has_session(&locate_id)
@@ -357,8 +358,8 @@ impl NyaTermApp {
                         .px_1p5()
                         .rounded(px(99.))
                         .bg(rgba((palette.warning << 8) | 0x24))
-                        .text_size(px(10.))
-                        .line_height(px(14.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
+                        .line_height(gpui::rems(0.875))
                         .font_weight(FontWeight(600.))
                         .text_color(rgb(palette.warning))
                         .child(format!("×{}", state.target_count)),
@@ -394,7 +395,7 @@ impl NyaTermApp {
             .full_width()
             .label_left()
             .content(trailing)
-            .height(px(32.))
+            .height(px(metrics.form_control_height()))
             .accessibility_label(accessible_label)
             .track_focus(self.send_command.target_trigger_focus())
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -426,7 +427,7 @@ impl NyaTermApp {
                 .id("send-command.target-trigger-slot")
                 .debug_selector(|| "send-command.target-trigger-slot".into())
                 .w(px(slot_width))
-                .h(px(32.))
+                .h(px(metrics.form_control_height()))
                 .flex_none()
                 .rounded(px(6.))
                 .when(broadcast_active, |slot| {

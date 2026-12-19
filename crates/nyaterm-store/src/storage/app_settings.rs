@@ -5,7 +5,10 @@
 //! [`AppSettingsSummary`]; document keys, field names and defaults are
 //! unchanged.
 
-use nyaterm_core::models::settings::TerminalWrapMode;
+use nyaterm_core::models::settings::{
+    TERMINAL_LETTER_SPACING_TENTHS, TERMINAL_LINE_HEIGHT_PERCENT, TerminalWrapMode,
+    default_terminal_line_height_percent, normalize_terminal_scrollback_lines,
+};
 use nyaterm_core::models::window_decoration::WindowDecoration;
 use nyaterm_core::models::window_material::{WindowMaterial, default_window_background_opacity};
 use nyaterm_core::themes::appearance::{ThemeMode, default_dark_theme, default_light_theme};
@@ -211,6 +214,26 @@ impl ConnectionStore {
             },
             ui_font_family: json_string(&value, &["appearance", "ui_font_family"], "Inter"),
             ui_font_size: json_u16(&value, &["appearance", "ui_font_size"], 16).clamp(12, 24),
+            terminal_line_height_percent: json_u16(
+                &value,
+                &["appearance", "line_height_percent"],
+                default_terminal_line_height_percent(),
+            )
+            .clamp(
+                *TERMINAL_LINE_HEIGHT_PERCENT.start(),
+                *TERMINAL_LINE_HEIGHT_PERCENT.end(),
+            ),
+            terminal_letter_spacing_tenths: json_path(
+                &value,
+                &["appearance", "letter_spacing_tenths"],
+            )
+            .and_then(serde_json::Value::as_i64)
+            .and_then(|v| i16::try_from(v).ok())
+            .unwrap_or_default()
+            .clamp(
+                *TERMINAL_LETTER_SPACING_TENTHS.start(),
+                *TERMINAL_LETTER_SPACING_TENTHS.end(),
+            ),
             terminal_font_weight: {
                 let w = json_u16(&value, &["appearance", "font_weight"], 400);
                 match w {
@@ -238,9 +261,23 @@ impl ConnectionStore {
                 "auto",
             )),
             x11_clipboard: json_bool(&value, &["terminal", "x11_clipboard"], false),
-            terminal_scrollback_lines: json_u32(&value, &["terminal", "scrollback_lines"], 5000)
-                .clamp(100, 100_000),
+            terminal_scrollback_lines: normalize_terminal_scrollback_lines(json_u32(
+                &value,
+                &["terminal", "scrollback_lines"],
+                5000,
+            )),
             terminal_bell_enabled: json_bool(&value, &["terminal", "bell_enabled"], true),
+            terminal_tab_bell_enabled: json_bool(&value, &["terminal", "tab_bell_enabled"], true),
+            terminal_tab_activity_enabled: json_bool(
+                &value,
+                &["terminal", "tab_activity_enabled"],
+                false,
+            ),
+            terminal_taskbar_flash_enabled: json_bool(
+                &value,
+                &["terminal", "taskbar_flash_enabled"],
+                true,
+            ),
             terminal_keep_alive_mode: normalize_keep_alive_mode(&json_string(
                 &value,
                 &["terminal", "keep_alive_mode"],
@@ -1508,6 +1545,28 @@ impl ConnectionStore {
             &["appearance", "ui_font_size"],
             serde_json::Value::from(settings.ui_font_size.clamp(12, 24)),
         );
+        set_nested_json_value(
+            &mut value,
+            &["appearance", "line_height_percent"],
+            settings
+                .terminal_line_height_percent
+                .clamp(
+                    *TERMINAL_LINE_HEIGHT_PERCENT.start(),
+                    *TERMINAL_LINE_HEIGHT_PERCENT.end(),
+                )
+                .into(),
+        );
+        set_nested_json_value(
+            &mut value,
+            &["appearance", "letter_spacing_tenths"],
+            settings
+                .terminal_letter_spacing_tenths
+                .clamp(
+                    *TERMINAL_LETTER_SPACING_TENTHS.start(),
+                    *TERMINAL_LETTER_SPACING_TENTHS.end(),
+                )
+                .into(),
+        );
         let font_weight = match settings.terminal_font_weight {
             300 | 400 | 500 | 600 | 700 | 800 => settings.terminal_font_weight,
             _ => 400,
@@ -1561,14 +1620,24 @@ impl ConnectionStore {
     ) -> Result<AppSettingsSummary, StorageError> {
         let mut value = self.load_settings_value()?;
         // An unsupported future value must survive unrelated terminal edits.
-        let unsupported_bell =
-            json_path(&value, &["terminal", "bell_enabled"]).is_some_and(|raw| !raw.is_boolean());
-        if !unsupported_bell || !settings.terminal_bell_enabled {
-            set_nested_json_bool(
-                &mut value,
-                &["terminal", "bell_enabled"],
-                settings.terminal_bell_enabled,
-            );
+        for (key, enabled, default) in [
+            ("bell_enabled", settings.terminal_bell_enabled, true),
+            ("tab_bell_enabled", settings.terminal_tab_bell_enabled, true),
+            (
+                "tab_activity_enabled",
+                settings.terminal_tab_activity_enabled,
+                false,
+            ),
+            (
+                "taskbar_flash_enabled",
+                settings.terminal_taskbar_flash_enabled,
+                true,
+            ),
+        ] {
+            let path = ["terminal", key];
+            if enabled != default || json_path(&value, &path).is_none_or(|raw| raw.is_boolean()) {
+                set_nested_json_bool(&mut value, &path, enabled);
+            }
         }
         set_nested_json_string(
             &mut value,
@@ -1588,7 +1657,9 @@ impl ConnectionStore {
         set_nested_json_value(
             &mut value,
             &["terminal", "scrollback_lines"],
-            serde_json::Value::from(settings.terminal_scrollback_lines.clamp(100, 100_000)),
+            serde_json::Value::from(normalize_terminal_scrollback_lines(
+                settings.terminal_scrollback_lines,
+            )),
         );
         set_nested_json_string(
             &mut value,

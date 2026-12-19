@@ -16,13 +16,14 @@
 //! the shared queue. A wedged main run loop therefore surfaces as watchdog
 //! silence exactly like a wedged helper process would.
 //!
-//! Not ported: `AcceleratorKey` (macOS shortcut conventions differ, and the
-//! application menu keeps working through the responder chain while the page
-//! is focused).
+//! Keyboard arbitration is implemented by a WKWebView subclass: application
+//! shortcuts are consumed before WebKit sees them and reported through the
+//! normal event queue; every other key continues through the responder chain.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -31,21 +32,23 @@ use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSView, NSWindow};
+use objc2_app_kit::{NSEvent, NSView, NSWindow};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSArray, NSError, NSProcessInfo, NSString, NSURL, NSURLAuthenticationChallenge,
-    NSURLCredential, NSURLCredentialPersistence, NSURLProtectionSpace, NSURLRequest,
+    NSArray, NSError, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration,
+    NSProcessInfo, NSString, NSURL, NSURLAuthenticationChallenge, NSURLCredential,
+    NSURLCredentialPersistence, NSURLProtectionSpace, NSURLRequest,
     NSURLSessionAuthChallengeDisposition,
 };
 use objc2_security::{SecCertificate, SecTrust};
 use objc2_web_kit::{
-    WKFindConfiguration, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
+    WKFindConfiguration, WKFindResult, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
     WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKWebView,
     WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 use crate::error as web_error;
+use crate::macos_accelerators::MacAcceleratorPolicy;
 use crate::process::EventQueue;
 use crate::protocol::{BrowserCommand, BrowserEvent, PROTOCOL_VERSION, PhysicalRect};
 
@@ -89,6 +92,23 @@ define_class!(
     struct NavigationDelegate;
 
     unsafe impl NSObjectProtocol for NavigationDelegate {}
+
+    impl NavigationDelegate {
+        // Registered only for this host's WKWebView.title. WebKit can update
+        // the title after didFinishNavigation, including via page scripts.
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn title_changed(
+            &self,
+            _key_path: Option<&NSString>,
+            webview: Option<&WKWebView>,
+            _change: Option<&AnyObject>,
+            _context: *mut std::ffi::c_void,
+        ) {
+            if let Some(title) = webview.and_then(webview_title) {
+                self.ivars().shared.events.push(BrowserEvent::TitleChanged { title });
+            }
+        }
+    }
 
     unsafe impl WKNavigationDelegate for NavigationDelegate {
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
@@ -145,9 +165,6 @@ define_class!(
                 shared.events.push(BrowserEvent::UrlChanged { url });
             }
             push_history(shared, webview);
-            if let Some(title) = webview_title(webview) {
-                shared.events.push(BrowserEvent::TitleChanged { title });
-            }
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
@@ -195,9 +212,6 @@ define_class!(
                 success: true,
                 error: None,
             });
-            if let Some(title) = webview_title(webview) {
-                shared.events.push(BrowserEvent::TitleChanged { title });
-            }
             push_history(shared, webview);
         }
 
@@ -536,16 +550,100 @@ fn apply_webview_proxy(store: &WKWebsiteDataStore, proxy: &str) -> Result<(), St
     Ok(())
 }
 
+/// State owned by the keyboard-aware WKWebView subclass. All access is on the
+/// main thread, alongside AppKit's responder callbacks.
+struct WebKeyState {
+    events: Arc<EventQueue>,
+    accelerators: RefCell<MacAcceleratorPolicy>,
+}
+
+define_class!(
+    #[unsafe(super(WKWebView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = WebKeyState]
+    struct AcceleratorWebView;
+
+    unsafe impl NSObjectProtocol for AcceleratorWebView {}
+
+    impl AcceleratorWebView {
+        // Command-key events reach performKeyEquivalent before keyDown. Both
+        // entry points are required: handling only keyDown leaves main-menu
+        // key equivalents free to consume Cmd+W/Cmd+T first.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> objc2::runtime::Bool {
+            if self.owns_keyboard() && take_event(self.ivars(), event) {
+                return true.into();
+            }
+            unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if take_event(self.ivars(), event) {
+                return;
+            }
+            unsafe { msg_send![super(self), keyDown: event] }
+        }
+    }
+);
+
+impl AcceleratorWebView {
+    // AppKit can ask sibling views about key equivalents. Only the webview
+    // containing the first responder may claim one or release its focus.
+    fn owns_keyboard(&self) -> bool {
+        self.window()
+            .and_then(|window| window.firstResponder())
+            .is_some_and(|responder| {
+                responder
+                    .downcast_ref::<NSView>()
+                    .is_some_and(|view| view.isDescendantOf(self))
+            })
+    }
+
+    fn set_accelerators(&self, keys: Vec<nyaterm_native_protocol::browser::Accelerator>) {
+        self.ivars().accelerators.borrow_mut().replace(keys);
+    }
+}
+
+/// Takes an application shortcut or lets WebKit handle the event.
+fn take_event(state: &WebKeyState, event: &NSEvent) -> bool {
+    let characters = event
+        .charactersIgnoringModifiers()
+        .map(|value| value.to_string());
+    let taken = state.accelerators.borrow().take(
+        event.keyCode(),
+        characters.as_deref(),
+        event.modifierFlags().0,
+    );
+    let Some((key, modifiers)) = taken else {
+        return false;
+    };
+    state
+        .events
+        .push(BrowserEvent::AcceleratorKey { key, modifiers });
+    true
+}
+
 /// All WebKit state, wrapped in a `MainThreadOnly` box so the worker thread
 /// can refer to it across dispatch boundaries without ever moving a
 /// `Retained`.
 struct MainHost {
     parent: Retained<NSView>,
-    webview: Retained<WKWebView>,
-    #[allow(dead_code)]
+    webview: Retained<AcceleratorWebView>,
     delegate: Retained<NavigationDelegate>,
     shared: Arc<Shared>,
     scale_milli: core::cell::Cell<u32>,
+}
+
+impl Drop for MainHost {
+    fn drop(&mut self) {
+        // KVO does not own the observer. Unregister while both objects are
+        // still retained, including when a host is closed during navigation.
+        unsafe {
+            self.webview
+                .removeObserver_forKeyPath(&self.delegate, &NSString::from_str("title"));
+        }
+    }
 }
 
 impl MainHost {
@@ -687,7 +785,12 @@ unsafe fn create_on_main(
             origin: CGPoint::new(0.0, 0.0),
             size: CGSize::new(0.0, 0.0),
         };
-        let webview = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);
+        let webview = AcceleratorWebView::alloc(mtm).set_ivars(WebKeyState {
+            events: shared.events.clone(),
+            accelerators: RefCell::new(MacAcceleratorPolicy::default()),
+        });
+        let webview: Retained<AcceleratorWebView> =
+            msg_send![super(webview), initWithFrame: frame, configuration: &*config];
 
         let delegate = NavigationDelegate::alloc(mtm).set_ivars(DelegateState {
             shared: shared.clone(),
@@ -695,6 +798,12 @@ unsafe fn create_on_main(
         });
         let delegate: Retained<NavigationDelegate> = { msg_send![super(delegate), init] };
         webview.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        webview.addObserver_forKeyPath_options_context(
+            &delegate,
+            &NSString::from_str("title"),
+            NSKeyValueObservingOptions::New,
+            std::ptr::null_mut(),
+        );
 
         // A child webview is positioned over the owner's scene but starts hidden:
         // the frame driver reveals it only once the tab claims visibility, and a
@@ -746,6 +855,11 @@ pub(crate) fn apply(host_pointer: usize, command: BrowserCommand) {
                 shared.events.push(BrowserEvent::Ready {
                     protocol: PROTOCOL_VERSION,
                     runtime: "WKWebView".into(),
+                    capabilities: vec![
+                        crate::protocol::capability::CERTIFICATE_EXCEPTION.into(),
+                        crate::protocol::capability::FOCUS_RELEASE.into(),
+                        crate::protocol::capability::ACCELERATOR_POLICY.into(),
+                    ],
                     scale_milli,
                 });
                 host.load(&url);
@@ -800,6 +914,20 @@ pub(crate) fn apply(host_pointer: usize, command: BrowserCommand) {
                     window.makeFirstResponder(Some(&host.webview));
                 }
             }
+            BrowserCommand::Blur => {
+                if host.webview.owns_keyboard() && let Some(window) = host.parent.window() {
+                    let window: &NSWindow = unsafe { &*Retained::as_ptr(&window) };
+                    // Hand the keyboard to the application's own view rather
+                    // than clearing the responder. A window with no first
+                    // responder receives no key events at all, so the pane the
+                    // user clicked would stay deaf after the page let go; the
+                    // content view is the view GPUI itself draws and reads keys
+                    // from, which is what Windows restores through `SetFocus`
+                    // on the root window.
+                    window.makeFirstResponder(Some(&host.parent));
+                }
+            }
+            BrowserCommand::SetAccelerators { keys } => host.webview.set_accelerators(keys),
             BrowserCommand::Ping { seq } => {
                 shared.events.push(BrowserEvent::Pong { seq });
             }
@@ -828,19 +956,17 @@ unsafe fn perform_find(host: &MainHost, query: &str, forward: bool, match_case: 
         config.setBackwards(!forward);
     }
     let events = shared.events.clone();
-    let block = block2::RcBlock::new(move |result: *mut objc2_web_kit::WKFindResult| unsafe {
-        let found = !result.is_null() && { (*result).matchFound() };
+    let block = block2::RcBlock::new(move |result: NonNull<WKFindResult>| unsafe {
+        let found = result.as_ref().matchFound();
         events.push(BrowserEvent::FindResult { found });
     });
     let query = NSString::from_str(query);
-    let _: () = unsafe {
-        msg_send![
-            &*host.webview,
-            find: &*query,
-            configuration: &*config,
-            completionHandler: &*block
-        ]
-    };
+    // Use the SDK binding so the selector and callback signature are checked
+    // at compile time rather than first failing on a user's page search.
+    unsafe {
+        host.webview
+            .findString_withConfiguration_completionHandler(&query, Some(&config), &block);
+    }
 }
 
 /// Tears the webview down on the main thread. Called with `exec_sync` while

@@ -1,5 +1,5 @@
+use super::history_chart::{TimeAxis, chart_frame};
 use crate::actions::RemoteMonitorAction;
-use std::time::Instant;
 
 use gpui::{
     Context, Entity, FontWeight, Hsla, IntoElement, ScrollHandle, div, prelude::*, px, rgb,
@@ -7,8 +7,8 @@ use gpui::{
 use nyaterm_remote_ops::stats::{NetworkInfo, NetworkRateStatus};
 use nyaterm_ui::plot::{NyaLinePlot, NyaLineSeries};
 use nyaterm_ui::{
-    NYA_FORM_CONTROL_HEIGHT_PX, NyaButton, NyaButtonVariant, NyaCollapsible, NyaScrollable,
-    NyaSelect, NyaSelectState, NyaTooltip,
+    NYA_FORM_CONTROL_HEIGHT_PX, NyaCollapsible, NyaScrollable, NyaSelect, NyaSelectState,
+    NyaTooltip,
 };
 use rust_i18n::t;
 
@@ -19,20 +19,15 @@ use nyaterm_ui::ThemePalette;
 use nyaterm_ui::icons::mono_icon;
 use nyaterm_ui::presentation::gpui_code_font_family;
 
-const NETWORK_AXIS_WIDTH_PX: f32 = 28.;
 const NETWORK_INTERFACE_ROW_HEIGHT_PX: f32 = 24.;
 const NETWORK_INTERFACE_VISIBLE_ROWS: usize = 5;
-
-pub(crate) struct NetworkCardPresentation {
-    pub now: Instant,
-    pub scroll: ScrollHandle,
-}
 
 pub(super) fn resource_network_card(
     palette: ThemePalette,
     state: &StatsPresentationState,
     select: &Entity<NyaSelectState>,
-    presentation: &NetworkCardPresentation,
+    scroll: &ScrollHandle,
+    axis: TimeAxis,
     cx: &mut Context<RemoteMonitorPanel>,
 ) -> gpui::Div {
     let has_interfaces = state
@@ -75,20 +70,13 @@ pub(super) fn resource_network_card(
                     tx_color,
                 )),
         )
-        .child(network_history_chart(
-            palette,
-            state,
-            presentation.now,
-            rx_color,
-            tx_color,
-        ))
+        .when(state.is_trend(), |body| {
+            body.child(network_history_chart(
+                palette, state, axis, rx_color, tx_color,
+            ))
+        })
         .child(network_interfaces(
-            palette,
-            state,
-            &presentation.scroll,
-            rx_color,
-            tx_color,
-            cx,
+            palette, state, scroll, axis, rx_color, tx_color, cx,
         ));
     resource_section_card_with_action(
         palette,
@@ -125,7 +113,7 @@ fn network_metric(
                 .flex()
                 .items_center()
                 .gap_1()
-                .text_size(px(10.))
+                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                 .text_color(rgb(palette.text_muted))
                 .child(mono_icon(arrow, color, 11.))
                 .child(label),
@@ -133,8 +121,8 @@ fn network_metric(
         .child(
             div()
                 .font_family(gpui_code_font_family())
-                .text_size(px(13.))
-                .font_weight(FontWeight(700.))
+                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .child(rate_text(value)),
         )
@@ -143,20 +131,20 @@ fn network_metric(
 fn network_history_chart(
     palette: ThemePalette,
     state: &StatsPresentationState,
-    now: Instant,
+    axis: TimeAxis,
     rx_color: Hsla,
     tx_color: Hsla,
 ) -> gpui::Div {
-    let scale = state.network_chart.scale(now);
+    let scale = state.charts.network.scale(axis.range);
     let plot = NyaLinePlot::new(
         "stats-network-lines",
         vec![
             NyaLineSeries {
-                points: state.network_chart.rx.clone(),
+                points: state.charts.network.rx.clone(),
                 color: rx_color,
             },
             NyaLineSeries {
-                points: state.network_chart.tx.clone(),
+                points: state.charts.network.tx.clone(),
                 color: tx_color,
             },
         ],
@@ -164,23 +152,6 @@ fn network_history_chart(
     )
     .x_range(scale.x_range)
     .y_max(scale.maximum);
-    let y_axis = div()
-        .w(px(NETWORK_AXIS_WIDTH_PX))
-        .flex_none()
-        .h_full()
-        .py(px(4.))
-        .flex()
-        .flex_col()
-        .justify_between()
-        .font_family(gpui_code_font_family())
-        .text_right()
-        .text_size(px(9.))
-        .text_color(rgb(palette.text_dimmed))
-        .children(
-            [scale.maximum, scale.maximum / 2., 0.]
-                .into_iter()
-                .map(|value| div().child(axis_number(value / scale.divisor))),
-        );
     div()
         .flex()
         .flex_col()
@@ -191,7 +162,7 @@ fn network_history_chart(
                 .items_center()
                 .justify_between()
                 .gap_1()
-                .text_size(px(10.))
+                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                 .text_color(rgb(palette.text_dimmed))
                 .child(
                     div()
@@ -214,79 +185,14 @@ fn network_history_chart(
                         }),
                 ),
         )
-        .child(
-            div()
-                .debug_selector(|| "stats-network-chart-frame".to_string())
-                .h(px(84.))
-                .w_full()
-                .flex()
-                .gap(px(4.))
-                .rounded_sm()
-                .border_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb(palette.surface))
-                .child(y_axis)
-                .child(
-                    div()
-                        .debug_selector(|| "stats-network-chart-plot".to_string())
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(plot)
-                        .when(scale.available_points < 2, |chart| {
-                            chart.child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(10.))
-                                    .text_color(rgb(palette.text_dimmed))
-                                    .child(
-                                        t!("resourceMonitor.collectingNetworkHistory").to_string(),
-                                    ),
-                            )
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .w_full()
-                // Match the frame's border and axis column; the inner padding
-                // matches NyaLinePlot's four-pixel paint inset.
-                .px(px(1.))
-                .flex()
-                .gap(px(4.))
-                .text_size(px(9.))
-                .text_color(rgb(palette.text_dimmed))
-                .child(div().w(px(NETWORK_AXIS_WIDTH_PX)).flex_none())
-                .child(
-                    div()
-                        .debug_selector(|| "stats-network-chart-ticks".to_string())
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(4.))
-                        .grid()
-                        .grid_cols(3)
-                        .child(
-                            div().child(
-                                t!("resourceMonitor.networkSecondsAgo", count = 60).to_string(),
-                            ),
-                        )
-                        .child(
-                            div().text_center().child(
-                                t!("resourceMonitor.networkSecondsAgo", count = 30).to_string(),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .text_right()
-                                .child(t!("resourceMonitor.networkNow").to_string()),
-                        ),
-                ),
-        )
+        .child(chart_frame(
+            palette,
+            axis,
+            "network",
+            plot,
+            [scale.maximum, scale.maximum / 2., 0.].map(|value| axis_number(value / scale.divisor)),
+            &state.charts.network.rx,
+        ))
 }
 
 fn axis_number(value: f64) -> String {
@@ -301,6 +207,7 @@ fn network_interfaces(
     palette: ThemePalette,
     state: &StatsPresentationState,
     scroll: &ScrollHandle,
+    axis: TimeAxis,
     rx_color: Hsla,
     tx_color: Hsla,
     cx: &mut Context<RemoteMonitorPanel>,
@@ -318,50 +225,27 @@ fn network_interfaces(
                 .items_center()
                 .gap_x_2()
                 .gap_y_1()
-                .child(
-                    div()
-                        .debug_selector(|| "stats-network-interfaces-trigger".to_string())
-                        .flex()
-                        .flex_none()
-                        .child(
-                            NyaButton::new(
-                                "stats-network-interfaces-toggle",
-                                t!("resourceMonitor.interfaceRates", count = count).to_string(),
-                            )
-                            .variant(NyaButtonVariant::Ghost)
-                            .small()
-                            .compact()
-                            .height(px(24.))
-                            .text_size(px(11.))
-                            .text_color(rgb(palette.text_muted))
-                            .icon(if state.network_interfaces_expanded {
-                                "icons/chevron-down.svg"
-                            } else {
-                                "icons/menu/chevron-right.svg"
-                            })
-                            .on_click(cx.listener(
-                                |panel, _, _, cx| {
-                                    {
-                                        panel.dispatch(
-                                            RemoteMonitorAction::ToggleNetworkInterfaces,
-                                            cx,
-                                        );
-                                    };
-                                },
-                            )),
-                        ),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "stats-network-recent-seconds".to_string())
-                        .flex_none()
-                        .ml_auto()
-                        .whitespace_nowrap()
-                        .text_right()
-                        .text_size(px(10.))
-                        .text_color(rgb(palette.text_dimmed))
-                        .child(t!("resourceMonitor.recentSeconds", count = 60).to_string()),
-                ),
+                .child(super::resource_details_toggle(
+                    palette,
+                    "stats-network-interfaces",
+                    t!("resourceMonitor.interfaceRates", count = count).to_string(),
+                    state.network_interfaces_expanded,
+                    || RemoteMonitorAction::ToggleNetworkInterfaces,
+                    cx,
+                ))
+                .when(state.is_trend(), |row| {
+                    row.child(
+                        div()
+                            .debug_selector(|| "stats-network-recent-seconds".to_string())
+                            .flex_none()
+                            .ml_auto()
+                            .whitespace_nowrap()
+                            .text_right()
+                            .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
+                            .text_color(rgb(palette.text_dimmed))
+                            .child(axis.recent()),
+                    )
+                }),
         )
         .when(state.network_interfaces_expanded, |collapsible| {
             collapsible.content(network_interface_rates(
@@ -385,7 +269,7 @@ fn network_interface_rates(
         return div()
             .debug_selector(|| "stats-network-empty".to_string())
             .py_1()
-            .text_size(px(11.))
+            .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
             .text_color(rgb(palette.text_dimmed))
             .child(t!("resourceMonitor.noNetworkInterfaces").to_string());
     };
@@ -393,7 +277,7 @@ fn network_interface_rates(
         div()
             .flex()
             .gap_1()
-            .text_size(px(10.))
+            .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
             .text_color(rgb(palette.text_muted))
             .child(
                 div()
@@ -489,7 +373,7 @@ fn network_interface_row(
         .flex()
         .items_center()
         .gap_1()
-        .text_size(px(11.))
+        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
         .rounded_sm()
         .when(selected == Some(network.nic.as_str()), |row| {
             row.bg(rgb(palette.surface)).font_weight(FontWeight(600.))

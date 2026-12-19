@@ -1,6 +1,6 @@
 use super::super::TerminalScrollVisualState;
 use super::super::view_io::terminal_visual_display_offset;
-use super::effects::terminal_effects_need_ui_apply;
+use super::effects::terminal_effects_need_chrome_update;
 use super::event_batch::{
     pending_terminal_frame_output_events, pop_terminal_frame_events_for_apply,
     terminal_frame_deferred_events_can_apply,
@@ -76,7 +76,7 @@ impl NyaTermApp {
 
         self.fill_pending_terminal_frame_events(max_events);
 
-        while drained_events < max_events {
+        'drain: while drained_events < max_events {
             if self.terminal.view.pending_frame_events.is_empty()
                 && self.fill_pending_terminal_frame_events(max_events) == 0
             {
@@ -101,7 +101,8 @@ impl NyaTermApp {
                 break;
             }
             coalesced_output_events = coalesced_output_events.saturating_add(coalesced);
-            for frame in frames {
+            let mut frames = frames.into_iter();
+            while let Some(frame) = frames.next() {
                 if let TerminalFrameEvent::Output(output) = &frame {
                     output_events += 1;
                     accepted_bytes = accepted_bytes.saturating_add(output.accepted_bytes);
@@ -120,11 +121,13 @@ impl NyaTermApp {
                 drained_events += 1;
 
                 if drained_events >= max_events || started_at.elapsed() >= wall_budget {
-                    break;
+                    // The entire run was removed up front. Keep its unprocessed
+                    // tail ahead of later events, including snapshot barriers.
+                    for pending in frames.rev() {
+                        self.terminal.view.pending_frame_events.push_front(pending);
+                    }
+                    break 'drain;
                 }
-            }
-            if drained_events >= max_events || started_at.elapsed() >= wall_budget {
-                break;
             }
         }
 
@@ -360,16 +363,14 @@ impl NyaTermApp {
         {
             cx.notify();
         }
-        let presentation = TerminalPresentation::resolve(
-            is_active,
-            self.terminal_session_has_visible_surface(&session_id),
-        );
+        let surface_visible = self.terminal_session_has_visible_surface(&session_id);
+        let presentation = TerminalPresentation::resolve(is_active, surface_visible);
         let work_policy = TerminalWorkPolicy::for_presentation(presentation);
         let is_visible = work_policy.surface_notify;
         if is_visible && accepted_bytes > 0 && !self.shell.connect_settle_active(Instant::now()) {
             self.enter_connect_settle();
         }
-        let effects_need_ui_apply = terminal_effects_need_ui_apply(&effects);
+        let effects_need_chrome_update = terminal_effects_need_chrome_update(&effects);
         // Under output pressure, skip retaining full snapshots for hidden tabs.
         // Worker may already omit snapshot for low-priority sessions.
         let keep_hidden_snapshot = !self.runtime_output_pressure_active();
@@ -382,11 +383,14 @@ impl NyaTermApp {
                 .views
                 .entry(session_id.clone())
                 .or_insert_with(TerminalViewState::new);
-            let had_unread = view.has_unread;
-            if !is_active {
-                view.has_unread = true;
-            }
-            let unread_changed = !is_active && !had_unread;
+            let unread_changed = !self.security.screen_locked()
+                && view.attention.observe(
+                    self.settings.summary(),
+                    self.terminal.window_active,
+                    surface_visible,
+                    accepted_bytes > 0,
+                    effects.bell,
+                );
             let snapshot = snapshot.filter(|snapshot| {
                 terminal_snapshot_matches_grid_geometry(
                     snapshot.as_ref(),
@@ -486,7 +490,7 @@ impl NyaTermApp {
         if is_visible && output_scroll_offset == 0 && accepted_bytes > 0 {
             self.schedule_terminal_live_scrollback_prefetch(session_id.clone(), cx);
         }
-        if effects_need_ui_apply {
+        if effects.bell || effects_need_chrome_update {
             self.apply_terminal_effects(&session_id, effects, command_running, cx);
         }
         if process_duration >= Duration::from_millis(20)
@@ -524,7 +528,7 @@ impl NyaTermApp {
             accepted_bytes,
         );
         let chrome_notify =
-            terminal_output_frame_needs_chrome_notify(unread_changed, effects_need_ui_apply);
+            terminal_output_frame_needs_chrome_notify(unread_changed, effects_need_chrome_update);
         if chrome_notify {
             self.shell.note_terminal_chrome_frame_notify();
         }

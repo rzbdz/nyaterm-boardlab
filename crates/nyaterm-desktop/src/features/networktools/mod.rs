@@ -4,22 +4,38 @@
 //! attributed with that service's short name, and each tracing event carries a
 //! `service` field so the shared log can be filtered per service.
 //!
-//! Shared form widgets, identifiers and field rules live under
-//! `common`; each service keeps its layout, rules and save flow under its own
-//! module (`tftp`).
+//! Shared form widgets and identifiers live under `common`. Services own their
+//! field rules and layout, and `save` coordinates persistence and restarts.
 
 mod common;
+mod ftp;
+mod host_scan;
+mod http;
 mod panel;
+mod ping;
+mod port_scan;
+mod save;
 mod state;
 mod tftp;
 mod window;
 
+use host_scan::view::open_host_scan_window_now;
+use ping::view::open_ping_window_now;
+use port_scan::view::open_port_scan_window_now;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{AnyElement, Context};
+use nyaterm_core::models::networktools::NetworkToolsSettings;
+use nyaterm_core::models::port_scan::PortScanSettings;
+use nyaterm_store::StoreDomain;
+use nyaterm_transport::host_scan::HostScanConfig;
 use nyaterm_transport::networktools::{
     NetworkToolEvent, NetworkToolKind, TransferDirection, TransferOutcome,
 };
+use nyaterm_transport::ping::PingSweepConfig;
+use nyaterm_ui::NyaWindowHandle;
 use nyaterm_ui::notification::NyaNotificationKind;
 use rust_i18n::t;
 
@@ -44,6 +60,20 @@ macro_rules! networktools_log {
                     $($fields)*
                 )
             }
+            NetworkToolKind::Ftp => {
+                tracing::event!(
+                    target: "nyaterm::networktools::ftp",
+                    $level,
+                    $($fields)*
+                )
+            }
+            NetworkToolKind::Http => {
+                tracing::event!(
+                    target: "nyaterm::networktools::http",
+                    $level,
+                    $($fields)*
+                )
+            }
         }
     };
 }
@@ -58,20 +88,34 @@ impl NyaTermApp {
         self.networktools.pump = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PUMP_INTERVAL).await;
-                if this
-                    .update(cx, |this, cx| this.drain_networktools_events(cx))
-                    .is_err()
-                {
+                let Ok(windows) = this.update(cx, |this, cx| this.drain_networktools_events(cx))
+                else {
                     break;
+                };
+                // Refreshed after the update returns, so no window is entered
+                // while the application state is still borrowed.
+                for window in windows.into_iter().flatten() {
+                    let _ = window.update(cx, |_, window, _| window.refresh());
                 }
             }
         }));
     }
 
-    fn drain_networktools_events(&mut self, cx: &mut Context<Self>) {
+    /// Fold everything the workers published since the last tick.
+    ///
+    /// Returns the scan windows whose content changed. A scan only feeds its
+    /// own window, so that window is repainted directly instead of notifying
+    /// the application entity, which would redraw the main workspace five
+    /// times a second for the whole length of a sweep.
+    fn drain_networktools_events(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> [Option<NyaWindowHandle>; 3] {
+        // The worker publishes the corresponding snapshot before each result.
+        // Collect results first so finishing an operation sees that snapshot.
+        let results = self.networktools.take_runtime_results();
         let snapshot_changed = self.networktools.refresh_runtime_snapshot();
         let events = self.networktools.take_events();
-        let results = self.networktools.take_runtime_results();
         let changed = snapshot_changed || !events.is_empty() || !results.is_empty();
         for event in events {
             self.apply_networktools_event(event, cx);
@@ -92,22 +136,247 @@ impl NyaTermApp {
         if changed {
             cx.notify();
         }
+        // The scans share the same PUMP_INTERVAL for consistent UI updates.
+        let tools = &mut self.networktools;
+        [
+            Self::drain_ping_events(&mut tools.ping).then(|| tools.ping.window.handle()),
+            Self::drain_host_scan_events(&mut tools.host_scan)
+                .then(|| tools.host_scan.window.handle()),
+            Self::drain_port_scan_events(&mut tools.port_scan)
+                .then(|| tools.port_scan.window.handle()),
+        ]
+        .map(Option::flatten)
+    }
+
+    fn drain_port_scan_events(state: &mut state::PortScanState) -> bool {
+        let events = state
+            .runner()
+            .map(|runner| runner.take_events())
+            .unwrap_or_default();
+        let changed = state.apply_events(events);
+        // Keep the header clock moving even on a tick with no port results.
+        state.tick_elapsed() || changed
+    }
+
+    fn drain_host_scan_events(state: &mut state::HostScanState) -> bool {
+        let events = state
+            .runner()
+            .map(|runner| runner.take_events())
+            .unwrap_or_default();
+        let changed = state.apply_events(events);
+        // Keep the header clock moving even on a tick with no host results.
+        state.tick_elapsed() || changed
+    }
+
+    fn drain_ping_events(state: &mut state::PingState) -> bool {
+        let events = state
+            .runner()
+            .map(|runner| runner.take_events())
+            .unwrap_or_default();
+        let changed = state.apply_events(events);
+        // Keep the header clock moving even on a tick with no results.
+        state.tick_elapsed() || changed
+    }
+
+    /// Open the Ping Sweep child window; reopen if it was closed.
+    pub(in crate::features) fn open_ping_window(&mut self, cx: &mut Context<Self>) {
+        self.ensure_networktools_pump(cx);
+
+        // Already open: raise it to front. The deferred entry point owns the
+        // raise so this call does not re-enter App while self is borrowed.
+        if self.networktools.ping.is_open() {
+            let app = cx.entity();
+            cx.defer(move |cx| open_ping_window_now(app, cx));
+            return;
+        }
+        // Refuses while another open is still in flight.
+        if !self.networktools.ping.begin_open() {
+            return;
+        }
+
+        let app = cx.entity();
+        cx.defer(move |cx| open_ping_window_now(app, cx));
+    }
+
+    /// Start a ping sweep in the background. A refused request is recorded on
+    /// the state, where the window shows it.
+    pub(in crate::features) fn begin_ping_sweep(
+        &mut self,
+        targets: Arc<[String]>,
+        config: PingSweepConfig,
+        continuous: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_networktools_pump(cx);
+        let cleanup = self.networktools.cleanup(cx);
+        self.networktools
+            .ping
+            .start(targets, config, continuous, cleanup);
+        cx.notify();
+    }
+
+    /// Stop a running ping sweep.
+    pub(in crate::features) fn stop_ping_sweep(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.networktools.ping;
+        state.stop_runner();
+        cx.notify();
+    }
+
+    /// Open the network scan child window; raise it if it is already open.
+    pub(in crate::features) fn open_host_scan_window(&mut self, cx: &mut Context<Self>) {
+        self.ensure_networktools_pump(cx);
+
+        if self.networktools.host_scan.is_open() {
+            let app = cx.entity();
+            cx.defer(move |cx| open_host_scan_window_now(app, cx));
+            return;
+        }
+        if !self.networktools.host_scan.begin_open() {
+            return;
+        }
+
+        let app = cx.entity();
+        cx.defer(move |cx| open_host_scan_window_now(app, cx));
+    }
+
+    /// Start a network scan in the background.
+    pub(in crate::features) fn begin_host_scan(
+        &mut self,
+        targets: Vec<String>,
+        config: HostScanConfig,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_networktools_pump(cx);
+        let cleanup = self.networktools.cleanup(cx);
+        match self.networktools.host_scan.start(targets, config, cleanup) {
+            Ok(()) => self.networktools.host_scan.last_error = None,
+            Err(error) => self.networktools.host_scan.last_error = Some(error),
+        }
+        cx.notify();
+    }
+
+    pub(in crate::features) fn stop_host_scan(&mut self, cx: &mut Context<Self>) {
+        self.networktools.host_scan.stop();
+        cx.notify();
+    }
+
+    /// Open the port scan child window; raise it if it is already open.
+    pub(in crate::features) fn open_port_scan_window(&mut self, cx: &mut Context<Self>) {
+        self.ensure_networktools_pump(cx);
+
+        if self.networktools.port_scan.is_open() {
+            let app = cx.entity();
+            cx.defer(move |cx| open_port_scan_window_now(app, cx));
+            return;
+        }
+        if !self.networktools.port_scan.begin_open() {
+            return;
+        }
+
+        let app = cx.entity();
+        cx.defer(move |cx| open_port_scan_window_now(app, cx));
+    }
+
+    /// Open the network scan for one host seen by the ping sweep: fill its
+    /// target draft and start scanning right away. The window is raised when it
+    /// is already open, and the request reaches it through the state snapshot.
+    pub(in crate::features) fn open_host_scan_for(&mut self, ip: &str, cx: &mut Context<Self>) {
+        self.networktools.host_scan.request_target(ip);
+        self.open_host_scan_window(cx);
+        let config = self.networktools.host_scan.config.clone().sanitized();
+        self.begin_host_scan(vec![ip.to_string()], config, cx);
+    }
+
+    /// Open the port scan for one host seen by the ping sweep and fill its host
+    /// field. The scan itself waits for the user's port group choice.
+    pub(in crate::features) fn open_port_scan_for(&mut self, ip: &str, cx: &mut Context<Self>) {
+        self.networktools.port_scan.request_host(ip);
+        self.open_port_scan_window(cx);
+        // Wake an already-open window so it applies the request; a window that
+        // opens later seeds its field from the saved host instead.
+        cx.notify();
+    }
+
+    /// Start the port scan the window is configured for. The host, group and
+    /// parameters are also written back to storage, so reopening the tool
+    /// returns to the same scan.
+    pub(in crate::features) fn begin_port_scan(&mut self, cx: &mut Context<Self>) {
+        self.ensure_networktools_pump(cx);
+        let cleanup = self.networktools.cleanup(cx);
+        match self.networktools.port_scan.start(cleanup) {
+            Ok(()) => {
+                self.networktools.port_scan.last_error = None;
+                let settings = self.networktools.port_scan.settings().clone();
+                self.persist_port_scan_settings(settings, cx);
+            }
+            Err(error) => self.networktools.port_scan.last_error = Some(error),
+        }
+        cx.notify();
+    }
+
+    pub(in crate::features) fn stop_port_scan(&mut self, cx: &mut Context<Self>) {
+        self.networktools.port_scan.stop();
+        cx.notify();
+    }
+
+    /// Persist the catalogue edits and the scan parameters.
+    pub(in crate::features) fn persist_port_scan_settings(
+        &mut self,
+        next: PortScanSettings,
+        cx: &mut Context<Self>,
+    ) {
+        let revision = self.networktools.port_scan.advance_revision();
+        let queued = self.submit_store_request(
+            0,
+            nyaterm_store::store_mutation(StoreDomain::Settings, move |store| {
+                store.update_networktools_settings(|settings| settings.port_scan = next)
+            }),
+            move |this, event, cx| this.apply_port_scan_save_result(revision, event.outcome, cx),
+            cx,
+        );
+        if !queued {
+            self.networktools.port_scan.last_error =
+                Some(t!("networktools.common.status.saveFailed").to_string());
+            cx.notify();
+        }
+    }
+
+    fn apply_port_scan_save_result(
+        &mut self,
+        revision: u64,
+        outcome: Result<NetworkToolsSettings, nyaterm_store::StoreOperationError>,
+        cx: &mut Context<Self>,
+    ) {
+        if revision != self.networktools.port_scan.settings_revision {
+            return;
+        }
+        match outcome {
+            Ok(settings) => {
+                self.networktools
+                    .accept_saved_port_scan(settings.port_scan, revision);
+            }
+            Err(error) => {
+                self.networktools.port_scan.last_error = Some(format!(
+                    "{}: {error}",
+                    t!("networktools.common.status.saveFailed")
+                ));
+            }
+        }
+        cx.notify();
     }
 
     fn apply_networktools_event(&mut self, event: NetworkToolEvent, cx: &mut Context<Self>) {
         // Old instances still get lifecycle logs, but cannot mutate the current
         // service's status or transfer rows after a restart.
         let current = self.networktools.accept_event(&event);
+        // Started and Stopped can arrive after a subsequent save failed.
+        // Only the operation result should clear the current error.
         match event {
             NetworkToolEvent::Started {
                 kind,
                 generation,
                 addr,
             } => {
-                let status = self.networktools.status(kind);
-                if current {
-                    self.networktools.set_status_message(kind, status.message);
-                }
                 networktools_log!(
                     kind,
                     tracing::Level::INFO,
@@ -119,10 +388,6 @@ impl NyaTermApp {
                 );
             }
             NetworkToolEvent::Stopped { kind, generation } => {
-                let status = self.networktools.status(kind);
-                if current {
-                    self.networktools.set_status_message(kind, status.message);
-                }
                 networktools_log!(
                     kind,
                     tracing::Level::INFO,
@@ -177,7 +442,7 @@ impl NyaTermApp {
                             "networktools.common.transfer.finished",
                             service = service_label(kind),
                             file = file.clone(),
-                            bytes = bytes
+                            size = panel::format_bytes(bytes)
                         )
                         .to_string();
                         self.notify_background_operation(
@@ -228,6 +493,22 @@ impl NyaTermApp {
                     }
                 }
             }
+            NetworkToolEvent::Request {
+                kind,
+                generation,
+                request,
+            } => {
+                networktools_log!(
+                    kind,
+                    tracing::Level::INFO,
+                    service = kind.log_name(),
+                    generation,
+                    status = request.status,
+                    bytes = request.bytes,
+                    duration_ms = request.duration_ms,
+                    "request"
+                );
+            }
             NetworkToolEvent::Failed {
                 kind,
                 generation,
@@ -270,6 +551,8 @@ impl NyaTermApp {
     ) -> AnyElement {
         match kind {
             NetworkToolKind::Tftp => self.tftp_config_window_view(cx),
+            NetworkToolKind::Ftp => self.ftp_config_window_view(cx),
+            NetworkToolKind::Http => self.http_config_window_view(cx),
         }
     }
 
@@ -281,6 +564,8 @@ impl NyaTermApp {
     ) {
         match kind {
             NetworkToolKind::Tftp => self.save_tftp_config(cx),
+            NetworkToolKind::Ftp => self.save_ftp_config(cx),
+            NetworkToolKind::Http => self.save_http_config(cx),
         }
     }
 }

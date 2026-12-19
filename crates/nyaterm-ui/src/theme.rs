@@ -91,6 +91,58 @@ impl ThemePalette {
         relative_luminance(self.bg) < 0.5
     }
 
+    /// True when the palette intentionally enforces WCAG 3:1+ non-text border contrast.
+    pub fn is_high_contrast(self) -> bool {
+        contrast_ratio(self.border, self.bg) >= 3.0
+    }
+
+    /// Subtle structural hairline (title bar, activity rail, tab dividers) that
+    /// avoids harsh steel grid lines on light palettes while preserving high-contrast themes.
+    pub fn hairline_border_rgba(self) -> u32 {
+        let alpha = if self.is_high_contrast() {
+            0xff
+        } else if self.is_dark() {
+            0xa6
+        } else {
+            0x78
+        };
+        (self.border << 8) | alpha
+    }
+
+    /// Outer stroke for grouped preference cards and elevated containers.
+    pub fn card_border_rgba(self) -> u32 {
+        let alpha = if self.is_high_contrast() {
+            0xff
+        } else if self.is_dark() {
+            0x80
+        } else {
+            0x66
+        };
+        (self.border << 8) | alpha
+    }
+
+    /// Low-noise internal divider between adjacent rows inside a card or list.
+    pub fn divider_border_rgba(self) -> u32 {
+        let alpha = if self.is_high_contrast() {
+            0xcc
+        } else if self.is_dark() {
+            0x59
+        } else {
+            0x45
+        };
+        (self.border << 8) | alpha
+    }
+
+    /// Resting stroke for inputs, selects, and popovers. Softens steel-blue light
+    /// borders slightly toward the surface while leaving high-contrast palettes intact.
+    pub fn control_border_rgb(self) -> u32 {
+        if self.is_dark() || self.is_high_contrast() {
+            self.border
+        } else {
+            blend_rgb(self.border, self.surface, 0.28)
+        }
+    }
+
     /// The single background token for every input surface: single-line and
     /// multi-line text fields, password and search fields, number fields, and
     /// select triggers.
@@ -99,6 +151,25 @@ impl ThemePalette {
     /// Do not use this for tabs, cards, hover fills, or terminal surfaces.
     pub fn input_surface(self) -> u32 {
         self.input
+    }
+
+    /// Opaque mix of two theme colors; `amount` is the share of `tint`.
+    pub fn blend_color(base: u32, tint: u32, amount: f32) -> u32 {
+        blend_rgb(base, tint, amount)
+    }
+
+    /// Status fill derived from the theme rather than hard-coded colors: the
+    /// shell surface tinted toward `accent`, a border from the same accent, and
+    /// ordinary text re-checked against the resulting fill.
+    ///
+    /// Keeps the "tinted surface, accent border, readable label" relationship in
+    /// both light and dark palettes, including user-defined ones. Returns
+    /// `(background, border, text)`.
+    pub fn tinted_surface(self, accent: u32, weight: f32) -> (u32, u32, u32) {
+        let background = blend_rgb(self.surface, accent, weight.clamp(0.0, 1.0));
+        let border = ensure_contrast(accent, background, 2.0);
+        let text = ensure_contrast(self.text, background, 4.5);
+        (background, border, text)
     }
 
     /// Opaque full-screen backdrop of the lock screen.

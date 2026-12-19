@@ -3,8 +3,11 @@
 use super::SettingsFeatureState;
 use crate::models::{
     ConfigPathPromptKind, DiagnosticsPathPromptKind, KeywordHighlightPathPromptKind,
-    SnapshotPasswordPromptState,
+    SnapshotPasswordPromptKind, SnapshotPasswordPromptState,
 };
+use nyaterm_executor::blocking::JobCancellationHandle;
+use nyaterm_ui::NyaDialogHandle;
+use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct SettingsPromptState {
@@ -12,6 +15,11 @@ pub(super) struct SettingsPromptState {
     pub(super) diagnostics_path: Option<DiagnosticsPathPromptKind>,
     pub(super) keyword_highlight_path: Option<KeywordHighlightPathPromptKind>,
     pub(super) snapshot_password: Option<SnapshotPasswordPromptState>,
+    pub(super) pending_portable_import: Option<PathBuf>,
+    snapshot_generation: u64,
+    password_dialog: Option<NyaDialogHandle>,
+    validation: Option<JobCancellationHandle>,
+    validation_error: Option<String>,
     pub(super) quit_session_count: Option<usize>,
 }
 
@@ -37,7 +45,40 @@ impl SettingsFeatureState {
             return false;
         }
         self.prompts.config_path = Some(kind);
+        self.prompts.snapshot_generation = self.prompts.snapshot_generation.wrapping_add(1);
         true
+    }
+    pub(in crate::features) fn snapshot_generation(&self) -> u64 {
+        self.prompts.snapshot_generation
+    }
+    pub(in crate::features) fn track_snapshot_dialog(&mut self, handle: NyaDialogHandle) {
+        self.prompts.password_dialog = Some(handle);
+    }
+    pub(in crate::features) fn snapshot_dialog(&self) -> Option<&NyaDialogHandle> {
+        self.prompts.password_dialog.as_ref()
+    }
+    pub(in crate::features) fn start_snapshot_validation(&mut self, handle: JobCancellationHandle) {
+        self.prompts.validation = Some(handle);
+        self.prompts.validation_error = None;
+    }
+    pub(in crate::features) fn snapshot_validating(&self) -> bool {
+        self.prompts.validation.is_some()
+    }
+    pub(in crate::features) fn snapshot_validation_error(&self) -> Option<&str> {
+        self.prompts.validation_error.as_deref()
+    }
+    pub(in crate::features) fn fail_snapshot_validation(&mut self, message: String) {
+        self.prompts.validation = None;
+        self.prompts.validation_error = Some(message);
+    }
+    pub(in crate::features) fn end_snapshot_dialog(&mut self) {
+        if let Some(job) = self.prompts.validation.take() {
+            job.cancel();
+        }
+        self.prompts.password_dialog = None;
+        self.prompts.snapshot_password = None;
+        self.prompts.pending_portable_import = None;
+        self.prompts.validation_error = None;
     }
     pub(in crate::features) fn finish_config_path_prompt(
         &mut self,
@@ -87,11 +128,12 @@ impl SettingsFeatureState {
     }
     pub(in crate::features) fn begin_snapshot_password_prompt(
         &mut self,
-        kind: crate::models::SnapshotPasswordPromptKind,
+        kind: SnapshotPasswordPromptKind,
     ) -> bool {
         if self.prompts.config_path.is_some() || self.prompts.snapshot_password.is_some() {
             return false;
         }
+        self.prompts.snapshot_generation = self.prompts.snapshot_generation.wrapping_add(1);
         self.prompts.snapshot_password = Some(SnapshotPasswordPromptState {
             kind,
             value: nyaterm_core::SecretString::default(),
@@ -105,18 +147,26 @@ impl SettingsFeatureState {
     }
     pub(in crate::features) fn restore_snapshot_password_prompt(
         &mut self,
-        kind: crate::models::SnapshotPasswordPromptKind,
+        kind: SnapshotPasswordPromptKind,
     ) {
         self.prompts.snapshot_password = Some(SnapshotPasswordPromptState {
             kind,
             value: nyaterm_core::SecretString::default(),
         });
     }
-    pub(in crate::features) fn apply_snapshot_password_input(&mut self, text: String) -> bool {
-        let Some(state) = self.prompts.snapshot_password.as_mut() else {
-            return false;
-        };
+    pub(in crate::features) fn apply_snapshot_password_input(
+        &mut self,
+        text: String,
+    ) -> Option<SnapshotPasswordPromptKind> {
+        let state = self.prompts.snapshot_password.as_mut()?;
         state.value = text.into();
-        true
+        self.prompts.validation_error = None;
+        Some(state.kind)
+    }
+    pub(in crate::features) fn set_pending_portable_import_path(&mut self, path: PathBuf) {
+        self.prompts.pending_portable_import = Some(path);
+    }
+    pub(in crate::features) fn pending_portable_import_path(&self) -> Option<PathBuf> {
+        self.prompts.pending_portable_import.clone()
     }
 }

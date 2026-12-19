@@ -1,3 +1,4 @@
+use crate::features::shell::status::ShellStatus;
 use std::sync::Arc;
 
 use gpui::Context;
@@ -81,8 +82,8 @@ impl NyaTermApp {
         if let SessionLaunchConfig::Rdp(rdp) = &config
             && let Some(session) = self.remote_desktop.sessions.get_mut(session_id)
         {
-            session.redirection.target = Some((rdp.host.clone(), rdp.port));
-            session.redirection.requires_relay = rdp.relay.is_some();
+            session.redirection.target = Some((rdp.session.host.clone(), rdp.session.port));
+            session.redirection.requires_relay = rdp.session.relay.is_some();
         }
         let Some(session) = self.remote_desktop.sessions.get(session_id) else {
             return;
@@ -195,7 +196,7 @@ impl NyaTermApp {
                 } else {
                     match (&manager, config) {
                         (HelperManager::Rdp(manager), SessionLaunchConfig::Rdp(config)) => manager
-                            .create_session_with_launch(id.clone(), config, component)
+                            .create_session_with_launch(id.clone(), config.session, component)
                             .map(|_| ())
                             .map_err(Into::into),
                         (HelperManager::Vnc(manager), SessionLaunchConfig::Vnc(config)) => manager
@@ -236,10 +237,8 @@ impl NyaTermApp {
                         if let Err(error) = &started.result {
                             this.remote_desktop.routes.remove(&id);
                             this.remote_desktop.spice_routes.remove(&id);
-                            this.shell.set_status(format!(
-                                "remote desktop connection failed: {}",
-                                error.message
-                            ));
+                            this.shell
+                                .set_operation(ShellStatus::RemoteFailed(error.message.clone()));
                             if let Some(session) = this.remote_desktop.sessions.get_mut(&id) {
                                 session.start_attempt.cancel();
                                 super::events::set_remote_view_error(session, error.clone());
@@ -263,7 +262,7 @@ impl NyaTermApp {
                         this.remote_desktop.routes.remove(&id);
                         this.remote_desktop.spice_routes.remove(&id);
                         this.shell
-                            .set_status(format!("remote desktop connection failed: {error}"));
+                            .set_operation(ShellStatus::RemoteFailed(error.to_string()));
                         this.remote_desktop.insert_failed_session(
                             id,
                             nyaterm_remote_desktop::RdpErrorKind::Transport,
@@ -363,6 +362,7 @@ mod tests {
                     .unwrap();
                 match &mut config {
                     crate::models::SessionLaunchConfig::Rdp(config) => {
+                        let config = &mut config.session;
                         config.password = Some("test-fixture".into());
                         config.display.mode = nyaterm_remote_desktop::RdpDisplayMode::Fixed;
                     }

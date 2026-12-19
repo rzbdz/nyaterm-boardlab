@@ -142,7 +142,7 @@ impl NyaTermApp {
                     .py_6()
                     .px_3()
                     .text_center()
-                    .text_size(px(11.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.text_dimmed))
                     .child(if history.is_empty() {
                         t!("settings.historyNoEntries")
@@ -164,7 +164,7 @@ impl NyaTermApp {
                             .px_3()
                             .pt_3()
                             .pb_1()
-                            .text_size(px(10.))
+                            .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                             .font_weight(FontWeight(600.))
                             .text_color(rgb(palette.text_muted))
                             .child(day.clone()),
@@ -230,7 +230,7 @@ impl NyaTermApp {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.))
+                    .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
                     .font_weight(FontWeight(600.))
                     .text_color(rgb(palette.text))
                     .truncate()
@@ -241,7 +241,7 @@ impl NyaTermApp {
                     .min_w_0()
                     .max_w(gpui::relative(0.5))
                     .truncate()
-                    .text_size(px(11.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.text_muted))
                     .child(provider_label),
             );
@@ -260,7 +260,7 @@ impl NyaTermApp {
             .child(
                 div()
                     .pl_4()
-                    .text_size(px(11.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.text_muted))
                     .child(t!("settings.syncHistory.lastSuccess", value = last_success)),
             )
@@ -270,8 +270,8 @@ impl NyaTermApp {
                     this.child(
                         div()
                             .pl_4()
-                            .text_size(px(11.))
-                            .line_height(px(17.))
+                            .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
+                            .line_height(gpui::rems(1.0625))
                             .text_color(rgb(palette.text_muted))
                             .child(t!(
                                 "settings.syncHistory.operationNotice",
@@ -315,8 +315,8 @@ impl NyaTermApp {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight(700.))
+                                        .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(palette.warning))
                                         .child(if remote_inconsistent {
                                             t!("settings.syncRemoteIncompleteTitle")
@@ -329,7 +329,7 @@ impl NyaTermApp {
                             div()
                                 .px_3()
                                 .py_2()
-                                .text_size(px(11.))
+                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                 .text_color(rgb(palette.text))
                                 .child(if remote_inconsistent {
                                     t!("settings.syncHistory.incompleteHint")
@@ -354,7 +354,7 @@ impl NyaTermApp {
                                         .py_1()
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                                                 .text_color(rgb(palette.text_muted))
                                                 .child(t!("settings.providerLabel")),
                                         )
@@ -364,7 +364,7 @@ impl NyaTermApp {
                                                 .font_family(
                                                     crate::features::shell::gpui_code_font_family(),
                                                 )
-                                                .text_size(px(11.))
+                                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                                 .text_color(rgb(palette.text))
                                                 .child(format_cloud_provider(&preview.provider)),
                                         ),
@@ -380,7 +380,7 @@ impl NyaTermApp {
                                             .py_1()
                                             .child(
                                                 div()
-                                                    .text_size(px(10.))
+                                                    .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                                                     .text_color(rgb(palette.text_muted))
                                                     .child(
                                                         t!("settings.currentRemoteSnapshot"),
@@ -391,7 +391,7 @@ impl NyaTermApp {
                                                     .font_family(
                                                         crate::features::shell::gpui_code_font_family(),
                                                     )
-                                                    .text_size(px(11.))
+                                                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                                     .text_color(rgb(palette.text))
                                                     .child(truncate_preview(&revision, 16)),
                                             ),
@@ -466,8 +466,8 @@ impl NyaTermApp {
                                 .when(overwrite_blocked, |this| {
                                     this.child(
                                         div()
-                                            .text_size(px(11.))
-                                            .line_height(px(16.))
+                                            .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
+                                            .line_height(gpui::rems(1.0))
                                             .text_color(rgb(palette.warning))
                                             .child(t!("settings.overwriteBlockedNotice")),
                                     )
@@ -475,7 +475,7 @@ impl NyaTermApp {
                         ),
                 )
             })
-            .child(div().px_3().pt_3().text_size(px(12.)).font_weight(FontWeight(600.))
+            .child(div().px_3().pt_3().text_size(nyaterm_ui::typography::UI_COMPACT_REMS).font_weight(FontWeight(600.))
                 .text_color(rgb(palette.text)).child(t!("settings.syncHistory.title")))
             .child(filters)
             .child(
@@ -495,9 +495,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gpui::{
-        AppContext as _, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers,
-        ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
-        px,
+        AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
+        Styled as _, TestAppContext, VisualTestContext, Window, div, px,
     };
     use nyaterm_core::cloud_sync::{CloudSyncSettings, SYNC_CURRENT_FILE};
     use nyaterm_core::{AppRuntime, RuntimeMode};
@@ -682,8 +681,8 @@ mod tests {
     }
 
     #[test]
-    fn local_backup_restore_requires_confirmation_before_password() {
-        let test_dir = TestConfigDir::new("nyaterm-backup-restore-confirm");
+    fn local_backup_restore_selects_file_before_password() {
+        let test_dir = TestConfigDir::new("nyaterm-backup-restore-file-first");
         let mut cx = TestAppContext::single();
         cx.update(|cx| cx.set_reduce_motion(true));
         let _test_app_cleanup = crate::test_support::TestAppCleanup::new(&cx);
@@ -701,15 +700,21 @@ mod tests {
             });
         });
         draw(cx);
-        assert!(cx.debug_bounds("nya-dialog-action-button").is_some());
-        assert!(
-            cx.debug_bounds("snapshot-password-dialog-content")
-                .is_none()
-        );
-        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| {
+            assert!(!window.has_active_nya_dialog(cx));
+            assert!(app.read(cx).settings.config_path_prompt_active());
+            assert!(!app.read(cx).settings.snapshot_password_prompt_active());
+        });
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.files);
+            assert!(!options.directories);
+            assert!(!options.multiple);
+            None
+        });
         draw(cx);
         cx.update(|window, cx| {
             assert!(!window.has_active_nya_dialog(cx));
+            assert!(!app.read(cx).settings.config_path_prompt_active());
             assert!(!app.read(cx).settings.snapshot_password_prompt_active());
         });
 
@@ -719,16 +724,20 @@ mod tests {
             });
         });
         draw(cx);
-        // Confirmation prompts initially focus Cancel; Tab selects Restore.
-        cx.simulate_keystrokes("tab enter");
-        cx.simulate_event(KeyUpEvent {
-            keystroke: Keystroke::parse("enter").unwrap(),
-        });
+        let path = std::path::PathBuf::from("C:/backups/config.nya");
+        cx.simulate_path_prompt_response(move |_| Some(vec![path.clone()]));
         draw(cx);
         assert!(
             cx.debug_bounds("snapshot-password-dialog-content")
                 .is_some()
         );
+        cx.update(|_, cx| {
+            assert!(app.read(cx).settings.snapshot_password_prompt_active());
+            assert_eq!(
+                app.read(cx).settings.pending_portable_import_path(),
+                Some(std::path::PathBuf::from("C:/backups/config.nya"))
+            );
+        });
     }
 
     #[test]

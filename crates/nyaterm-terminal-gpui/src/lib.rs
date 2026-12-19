@@ -1,8 +1,8 @@
 //! GPUI terminal painting helpers (element + line rendering).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
-use gpui::FontFeatures;
+use gpui::{FontFeatureTag, FontFeatures};
 
 pub mod command_blocks;
 pub mod decorations;
@@ -38,12 +38,11 @@ static TERMINAL_FONT_FEATURES: OnceLock<FontFeatures> = OnceLock::new();
 pub fn terminal_font_features() -> FontFeatures {
     TERMINAL_FONT_FEATURES
         .get_or_init(|| {
-            FontFeatures(Arc::new(
-                [("calt", 0), ("clig", 0), ("liga", 0)]
-                    .into_iter()
-                    .map(|(tag, value)| (tag.to_string(), value))
-                    .collect(),
-            ))
+            FontFeatures::new([
+                (FontFeatureTag::CALT, 0),
+                (FontFeatureTag::expect_valid(*b"clig"), 0),
+                (FontFeatureTag::expect_valid(*b"liga"), 0),
+            ])
         })
         .clone()
 }
@@ -102,8 +101,9 @@ pub use element::{
     TerminalGridSelection, TerminalLineDecorations, TerminalSearchFlags,
 };
 pub use input::{
-    TerminalKeyMode, initial_terminal_screen, terminal_key_bytes, terminal_key_bytes_with_mode,
-    terminal_key_release_bytes_with_mode, terminal_screen_from_output, trim_terminal_output,
+    TerminalKeyMode, initial_terminal_screen, macos_terminal_key_down, terminal_key_bytes,
+    terminal_key_bytes_with_mode, terminal_key_release_bytes_with_mode,
+    terminal_screen_from_output, trim_terminal_output,
 };
 pub use keywords::terminal_buffer_matches;
 pub use keywords::{

@@ -65,7 +65,7 @@ pub(in crate::features) struct FileManagerWorkspace {
         PaneId,
         nyaterm_files::file_browser::listing::FileBrowserSortColumn,
         f32,
-        gpui::Pixels,
+        crate::models::TransferBrowserColumnWidths,
     )>,
     pub(super) queue_resize: Option<(f32, f32)>,
 }
@@ -319,7 +319,6 @@ impl FileManagerWorkspace {
                 pane.disconnected = disconnected;
                 if disconnected {
                     pane.loading = false;
-                    pane.status = rust_i18n::t!("fileManager.disconnected").into_owned();
                 }
             }
         }

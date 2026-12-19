@@ -70,7 +70,7 @@ fn ssh_advanced_content(
                 )
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                         .text_color(rgb(palette.text_muted))
                         .child(description),
                 ),
@@ -204,7 +204,7 @@ pub(super) fn ssh_algorithm_list(
                         .min_w_0()
                         .flex_1()
                         .truncate()
-                        .text_size(px(11.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .font_family(crate::features::shell::gpui_code_font_family())
                         .text_color(rgb(if enabled {
                             palette.text
@@ -220,7 +220,7 @@ pub(super) fn ssh_algorithm_list(
                     div()
                         .flex_none()
                         .whitespace_nowrap()
-                        .text_size(px(10.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                         .text_color(rgb(risk_color))
                         .child(risk_label),
                 )
@@ -425,7 +425,7 @@ fn ssh_authentication(
                     .py_2()
                     .rounded_md()
                     .bg(rgba((palette.accent << 8) | 0x18))
-                    .text_size(px(10.))
+                    .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                     .text_color(rgb(palette.text_muted))
                     .child(t!("dialog.noAuthenticationDescription")),
             )
@@ -466,7 +466,7 @@ fn ssh_authentication(
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                                             .text_color(rgb(palette.text_muted))
                                             .child(t!("dialog.sshAgentAuthDesc")),
                                     ),
@@ -1161,6 +1161,24 @@ fn ssh_post_login(
                     fields,
                     cx,
                 ))
+                .child(editor_switch_row(
+                    palette,
+                    "connection-editor-post-login-escapes",
+                    t!("dialog.interpretEscapes"),
+                    editor.post_login_interpret_escapes,
+                    cx.listener(|this, _, _, cx| {
+                        this.toggle_connection_editor_flag(
+                            ConnectionEditorToggle::PostLoginInterpretEscapes,
+                            cx,
+                        );
+                    }),
+                ))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(gpui::rgb(palette.text_muted))
+                        .child(t!("dialog.escapeHint")),
+                )
                 .child(editor_stepper_field(
                     palette,
                     t!("dialog.postLoginDelay"),
@@ -1252,7 +1270,7 @@ fn ssh_terminal(
                                 .border_color(rgb(palette.warning))
                                 .bg(rgba((palette.warning << 8) | 0x18))
                                 .p_2()
-                                .text_size(px(10.))
+                                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                                 .text_color(rgb(palette.text_muted))
                                 .child(t!("dialog.sshNetworkDeviceLimitations",)),
                         )
@@ -1272,7 +1290,7 @@ fn ssh_terminal(
                 ))
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                         .text_color(rgb(palette.text_muted))
                         .child(t!("dialog.sshCompatibilityModeDesc")),
                 )
@@ -1471,7 +1489,7 @@ fn ssh_algorithms(
                 ))
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                         .text_color(rgb(palette.text_muted))
                         .child(mode_description),
                 )
@@ -1503,7 +1521,7 @@ fn ssh_algorithms(
                     ))
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                             .text_color(rgb(palette.warning))
                             .child(t!("dialog.allowShortRsaHostKeysDesc")),
                     )

@@ -5,6 +5,7 @@ use nyaterm_core::{
     AiSessionScopeType, AiTargetContext, AiTerminalTarget,
 };
 use nyaterm_transport::SessionInfo;
+use rust_i18n::t;
 
 use crate::features::{
     NyaTermApp, formatting::compact_id, formatting::recent_terminal_output,
@@ -43,23 +44,31 @@ impl NyaTermApp {
     }
 
     pub(in crate::features) fn start_ai_ask(&mut self, cx: &mut Context<Self>) {
+        self.ai.skills.invalidate_preparation();
+        self.start_prepared_ai_ask(None, cx);
+    }
+    pub(in crate::features::ai) fn start_prepared_ai_ask(
+        &mut self,
+        prepared: Option<nyaterm_core::ai::skills::NoteReferences>,
+        cx: &mut Context<Self>,
+    ) {
         if self.ai.history_is_pending() {
             return;
         }
         self.sync_ai_active_scope(cx);
         if self.ai.chat_or_agent_is_running() {
             self.ai
-                .reject_chat_start("AI request already running", false);
+                .reject_chat_start(t!("ai.status.requestAlreadyRunning").to_string(), false);
             self.defer_ai_panel_snapshot_flush(cx);
             return;
         }
         if self.ai.agent_loop_snapshot().is_some() {
             self.ai
-                .reject_chat_start("AI Agent step already running", true);
+                .reject_chat_start(t!("ai.status.agentStepAlreadyRunning").to_string(), true);
             self.defer_ai_panel_snapshot_flush(cx);
             return;
         }
-        let Some(request_prompt) = self.ai.chat_request_prompt() else {
+        let Some(mut request_prompt) = self.ai.chat_request_prompt() else {
             self.ai.reject_chat_start("Enter a prompt first", false);
             self.defer_ai_panel_snapshot_flush(cx);
             return;
@@ -95,6 +104,29 @@ impl NyaTermApp {
             self.defer_ai_panel_snapshot_flush(cx);
             return;
         }
+        if prepared.is_none() && self.prepare_ai_context(cx) {
+            return;
+        }
+        let note_references = prepared.unwrap_or_default();
+        if !self.ai.note_refs().is_empty() {
+            let titles = self
+                .ai
+                .note_refs()
+                .iter()
+                .map(|(_, title)| format!("#{title}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            request_prompt.push_str(&format!("\n\n{titles}"));
+        }
+        let skill = match self.resolve_skill() {
+            Ok(value) => value,
+            Err(message) => {
+                self.ai.reject_chat_start(message, true);
+                self.defer_ai_panel_snapshot_flush(cx);
+                return;
+            }
+        };
+        let skill = skill.or_else(|| self.auto_skills());
         let prepared_request = self.ai.chat_prepared_request_cloned();
         let action = prepared_request
             .as_ref()
@@ -154,6 +186,8 @@ impl NyaTermApp {
             user_input: request_prompt.clone(),
             context,
             options: nyaterm_core::AiRequestOptions {
+                skill,
+                note_references,
                 user_message_id,
                 language: crate::i18n::normalize_locale(&self.settings.summary().language)
                     .into_owned(),
@@ -211,6 +245,13 @@ impl NyaTermApp {
         self.reset_text_input("ai.chat.prompt", "", cx);
         let mut agent_history = Some(previous_messages);
         if request.mode == AiMode::Agent && request.agent_kind == AiAgentKind::Nyaterm {
+            if matches!(
+                &request.options.skill,
+                Some(nyaterm_core::ai::skills::SkillContext::Invoke(_))
+            ) && let Some(name) = nyaterm_core::ai::skills::invocation(&request.user_input)
+            {
+                self.ai.remember_skill(name.into());
+            }
             self.ai.begin_native_run(request.clone());
             request.options.agent_context = self.ai.native_request_context();
             agent_history = self.ai.native_initial_history();
@@ -598,6 +639,8 @@ impl NyaTermApp {
         };
         let display_name = self.session.display_name_by_info(&session);
         self.ai.select_chat_mention(session.id, display_name);
+        let draft = self.ai.chat_prompt_draft().to_string();
+        self.reset_text_input("ai.chat.prompt", &draft, cx);
         self.defer_ai_panel_snapshot_flush(cx);
     }
 
@@ -664,21 +707,37 @@ impl NyaTermApp {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.platform || keystroke.modifiers.alt || keystroke.modifiers.control {
+            return false;
+        }
+        // The textarea already emitted Submitted. Stop the propagated Enter
+        // before text input can insert a newline over the accepted completion.
+        if keystroke.key == "enter" && !keystroke.modifiers.shift {
+            return true;
+        }
+        self.handle_ai_prompt_key(&keystroke.key, cx)
+    }
+
+    pub(in crate::features::ai) fn handle_ai_prompt_key(
+        &mut self,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.ai.chat_or_agent_is_running() || !self.ai.settings_enabled() {
             self.ai.hide_chat_mention();
             self.defer_ai_panel_snapshot_flush(cx);
             return false;
         }
-        let keystroke = &event.keystroke;
-        if keystroke.modifiers.platform || keystroke.modifiers.alt || keystroke.modifiers.control {
-            return false;
-        }
 
+        if self.note_key(key, cx) || self.skill_key(key, cx) {
+            return true;
+        }
         // While the @-mention list is open it owns the keys that walk and pick;
         // the box keeps the text either way.
         if self.ai.chat_mention_is_open() {
             let candidate_count = self.ai_mention_candidates().len();
-            match keystroke.key.as_str() {
+            match key {
                 "escape" => {
                     self.ai.close_chat_mention();
                     self.defer_ai_panel_snapshot_flush(cx);
@@ -699,7 +758,7 @@ impl NyaTermApp {
         }
 
         // The input's Submitted event handles Enter after IME composition commits.
-        match keystroke.key.as_str() {
+        match key {
             "escape" => {
                 self.ai.blur_chat_prompt();
                 self.defer_ai_panel_snapshot_flush(cx);
@@ -720,6 +779,8 @@ impl NyaTermApp {
     ) {
         let text = text.into();
         self.reset_text_input("ai.chat.prompt", &text, cx);
+        self.sync_note_picker(&text, cx);
+        self.sync_skill_picker(&text, cx);
         self.ai.set_chat_prompt_draft(text);
         self.defer_ai_panel_snapshot_flush(cx);
     }
@@ -729,6 +790,8 @@ impl NyaTermApp {
         if !self.ai.settings_enabled() {
             return;
         }
+        self.sync_note_picker(&text, cx);
+        self.sync_skill_picker(&text, cx);
         self.ai.set_chat_prompt_draft(text);
         self.defer_ai_panel_snapshot_flush(cx);
     }

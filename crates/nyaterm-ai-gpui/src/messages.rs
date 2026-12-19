@@ -1,7 +1,7 @@
 use crate::presentation::{AiAgentStepKind, AiAgentStepView};
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, FontWeight, IntoElement, RenderOnce, SharedString,
-    Window, div, prelude::*, px, rgb,
+    AnyElement, App, ClickEvent, ClipboardItem, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px, rgb,
 };
 use nyaterm_core::ai::{AiAgentStepStatus, AiCommandCard};
 use nyaterm_ui::chat::{NyaDisclosure, NyaShimmerText, running_indicator};
@@ -51,12 +51,14 @@ pub fn secondary(
 }
 
 pub fn message_footer(
+    action: Option<AnyElement>,
     id: &str,
     text: &str,
     timestamp: Option<String>,
     palette: ThemePalette,
 ) -> AnyElement {
     MessageFooter {
+        action,
         id: id.into(),
         text: text.into(),
         timestamp,
@@ -67,6 +69,7 @@ pub fn message_footer(
 
 #[derive(IntoElement)]
 struct MessageFooter {
+    action: Option<AnyElement>,
     id: String,
     text: String,
     timestamp: Option<String>,
@@ -102,10 +105,10 @@ impl RenderOnce for MessageFooter {
                         // A glyph's optical center sits above its line-box center,
                         // so nudge it down to meet the icon's middle.
                         .top(px(2.))
-                        .text_size(px(10.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                         // Match the 20px copy button height so the glyphs share
                         // its vertical center instead of hanging near the top.
-                        .line_height(px(20.))
+                        .line_height(gpui::rems(1.25))
                         // Main text at reduced alpha: a middle step between the
                         // theme's muted and dimmed tiers that follows the theme.
                         .text_color(rgb(self.palette.text).opacity(0.8))
@@ -113,6 +116,7 @@ impl RenderOnce for MessageFooter {
                 )
             })
             .child(copy_message_button(&self.id, &self.text, self.palette))
+            .children(self.action)
     }
 }
 
@@ -149,8 +153,8 @@ pub fn thinking_indicator(id: &str, label: impl Into<SharedString>) -> AnyElemen
         })
         .child(
             NyaShimmerText::new(label)
-                .text_size(px(11.))
-                .line_height(px(16.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
+                .line_height(gpui::rems(1.0625))
                 .id(selector)
                 .duration(std::time::Duration::from_secs(2)),
         )
@@ -235,8 +239,8 @@ pub fn agent_identity_header(palette: ThemePalette, name: &str, agent_mode: bool
         .gap_2()
         .child(
             div()
-                .text_size(px(12.))
-                .font_weight(FontWeight(600.))
+                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
+                .font_weight(nyaterm_ui::typography::UI_WEIGHT_HEADING)
                 .text_color(rgb(palette.text))
                 .child(title),
         )
@@ -256,7 +260,7 @@ pub fn agent_turn_header(
     agent_identity_header(palette, name, agent_mode)
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .text_color(rgb(if live {
                     palette.link
                 } else {
@@ -280,6 +284,7 @@ pub struct MessageBubble {
     pub thought: Option<AnyElement>,
     pub answer: Option<AnyElement>,
     pub details: Vec<AnyElement>,
+    pub footer_action: Option<AnyElement>,
     pub copy_text: Option<String>,
     pub timestamp: Option<String>,
 }
@@ -377,8 +382,8 @@ pub fn message_bubble(
         .flex()
         .flex_col()
         .gap_2()
-        .text_size(px(12.))
-        .line_height(px(18.))
+        .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
+        .line_height(gpui::rems(1.25))
         .text_color(rgb(palette.text))
         .when(view.is_user, |body| {
             body.max_w(gpui::relative(0.85))
@@ -470,12 +475,24 @@ pub fn message_bubble(
             .gap_1()
             .child(body);
         if let Some(text) = view.copy_text {
-            row = row.child(message_footer(&view.id, &text, view.timestamp, palette));
+            row = row.child(message_footer(
+                view.footer_action,
+                &view.id,
+                &text,
+                view.timestamp,
+                palette,
+            ));
         }
         return row.into_any_element();
     }
     if let Some(text) = view.copy_text {
-        body = body.child(message_footer(&view.id, &text, view.timestamp, palette));
+        body = body.child(message_footer(
+            view.footer_action,
+            &view.id,
+            &text,
+            view.timestamp,
+            palette,
+        ));
     }
     body.into_any_element()
 }

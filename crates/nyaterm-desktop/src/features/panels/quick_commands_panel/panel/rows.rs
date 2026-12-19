@@ -116,7 +116,7 @@ impl NyaTermApp {
                         .child(
                             div()
                                 .min_w_0()
-                                .text_size(px(11.))
+                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                 .font_weight(FontWeight(500.))
                                 .text_color(rgb(palette.text))
                                 .truncate()
@@ -172,7 +172,7 @@ impl NyaTermApp {
                                 "quick-command-compact-{command_id}"
                             )))
                             .relative()
-                            .h(px(32.))
+                            .h(px(self.effective_ui_metrics().form_control_height()))
                             .w_full()
                             .rounded_sm()
                             .px(px(6.))
@@ -233,7 +233,7 @@ impl NyaTermApp {
                                             .font_family(
                                                 crate::features::shell::gpui_code_font_family(),
                                             )
-                                            .text_size(px(11.))
+                                            .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                             .text_color(rgb(palette.text_muted))
                                             .truncate()
                                             .child(command_preview.clone()),
@@ -353,8 +353,8 @@ impl NyaTermApp {
                                                 .font_family(
                                                     crate::features::shell::gpui_code_font_family(),
                                                 )
-                                                .text_size(px(11.))
-                                                .line_height(px(14.))
+                                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
+                                                .line_height(gpui::rems(0.875))
                                                 .text_color(rgb(palette.text_muted))
                                                 .truncate()
                                                 .child(command_preview.clone()),

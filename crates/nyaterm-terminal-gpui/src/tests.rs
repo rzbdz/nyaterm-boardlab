@@ -2,9 +2,9 @@ use gpui::{KeyDownEvent, KeyUpEvent};
 use nyaterm_terminal::alternate_scroll_key_bytes;
 
 use crate::{
-    TerminalKeyMode, TerminalSearchFlags, resolve_cell_fg, terminal_buffer_matches,
-    terminal_font_features, terminal_key_bytes, terminal_key_bytes_with_mode,
-    terminal_key_release_bytes_with_mode,
+    TerminalKeyMode, TerminalSearchFlags, macos_terminal_key_down, resolve_cell_fg,
+    terminal_buffer_matches, terminal_font_features, terminal_key_bytes,
+    terminal_key_bytes_with_mode, terminal_key_release_bytes_with_mode,
 };
 
 #[test]
@@ -116,12 +116,9 @@ fn reverse_hidden_text_uses_effective_background_with_and_without_keywords() {
     screen.advance(b"\x1b[31;44;7;8mSELECTED");
     let snapshot = screen.snapshot();
     let ansi = &snapshot.row(0).unwrap().styled_spans;
-    let rules = [crate::keywords::CompiledKeywordRule {
-        regex: regex::Regex::new("SELECTED").unwrap(),
-        color: 0xff2244,
-        background: None,
-        priority: 0,
-    }];
+    let rules = [crate::keywords::CompiledKeywordRule::linear(
+        "SELECTED", 0xff2244,
+    )];
     for compiled in [rules.as_slice(), &[]] {
         let spans = crate::ansi::ansi_to_highlight_spans_compiled(ansi, palette, compiled, false);
         assert_eq!(spans[0].color, Some(palette.terminal_ansi_color(1)));
@@ -166,12 +163,12 @@ fn bold_default_foreground_only_brightens_implicit_foreground() {
 #[test]
 fn terminal_font_features_disable_all_ligature_tags() {
     assert_eq!(
-        terminal_font_features().tag_value_list(),
-        &[
-            ("calt".to_string(), 0),
-            ("clig".to_string(), 0),
-            ("liga".to_string(), 0),
-        ]
+        terminal_font_features()
+            .tag_value_list()
+            .iter()
+            .map(|(tag, value)| (tag.as_ref(), *value))
+            .collect::<Vec<_>>(),
+        [("calt", 0), ("clig", 0), ("liga", 0)]
     );
 }
 
@@ -187,6 +184,7 @@ fn buffer_matches_report_column_ranges() {
             whole_word: false,
         },
         10,
+        nyaterm_core::regex_engine::RegexEnginePolicy::Auto,
     )
     .expect("matches");
     assert_eq!(matches.len(), 2);
@@ -313,7 +311,8 @@ fn application_cursor_arrows_use_ss3() {
         kitty_keyboard_report_alternate_keys: false,
         kitty_keyboard_report_all_keys_as_esc: false,
         kitty_keyboard_report_associated_text: false,
-        alt_arrows_word_jump: false,
+        kitty_keyboard_caps_lock: false,
+        alt_as_meta: false,
     };
     let event = key_event("up", None, mods(false, false, false));
     assert_eq!(
@@ -368,7 +367,8 @@ fn application_keypad_numpad_uses_ss3() {
         kitty_keyboard_report_alternate_keys: false,
         kitty_keyboard_report_all_keys_as_esc: false,
         kitty_keyboard_report_associated_text: false,
-        alt_arrows_word_jump: false,
+        kitty_keyboard_caps_lock: false,
+        alt_as_meta: false,
     };
     let event = key_event("numpad5", Some("5"), mods(false, false, false));
     assert_eq!(
@@ -389,6 +389,81 @@ fn application_keypad_numpad_uses_ss3() {
 }
 
 #[test]
+fn macos_caps_lock_only_capitalizes_plain_ascii_letters() {
+    let on = gpui::Capslock { on: true };
+    let event = key_event("a", Some("a"), gpui::Modifiers::default());
+    assert_eq!(
+        terminal_key_bytes(&macos_terminal_key_down(&event, gpui::Capslock::default())).unwrap(),
+        b"a"
+    );
+    let locked = macos_terminal_key_down(&event, on);
+    assert_eq!(locked.keystroke.key, "a");
+    assert_eq!(terminal_key_bytes(&locked).unwrap(), b"A");
+
+    for unchanged in [
+        key_event("a", Some("A"), gpui::Modifiers::shift()),
+        key_event("a", Some("A"), gpui::Modifiers::default()),
+        key_event("a", Some("a"), gpui::Modifiers::control()),
+        key_event("a", Some("a"), gpui::Modifiers::alt()),
+        key_event(
+            "a",
+            Some("a"),
+            gpui::Modifiers {
+                platform: true,
+                ..Default::default()
+            },
+        ),
+        key_event("a", Some("a"), gpui::Modifiers::function()),
+        key_event("1", Some("1"), gpui::Modifiers::default()),
+        key_event(".", Some("."), gpui::Modifiers::default()),
+        key_event("e", Some("é"), gpui::Modifiers::default()),
+        key_event("e", Some("ab"), gpui::Modifiers::default()),
+        key_event("e", None, gpui::Modifiers::default()),
+    ] {
+        assert!(matches!(
+            macos_terminal_key_down(&unchanged, on),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+    let mut native = event;
+    native.prefer_character_input = true;
+    assert_eq!(macos_terminal_key_down(&native, on).as_ref(), &native);
+}
+
+#[test]
+fn kitty_caps_lock_keeps_base_key_and_reports_uppercase_text() {
+    let mode = TerminalKeyMode {
+        kitty_keyboard_caps_lock: true,
+        kitty_keyboard_report_event_types: true,
+        kitty_keyboard_report_all_keys_as_esc: true,
+        kitty_keyboard_report_alternate_keys: true,
+        kitty_keyboard_report_associated_text: true,
+        ..TerminalKeyMode::default()
+    };
+    let mut event = key_event("a", Some("a"), gpui::Modifiers::default());
+    let on = gpui::Capslock { on: true };
+    assert_eq!(
+        terminal_key_bytes_with_mode(&macos_terminal_key_down(&event, on), mode).unwrap(),
+        b"\x1b[97;65:1;65u"
+    );
+    event.is_held = true;
+    assert_eq!(
+        terminal_key_bytes_with_mode(&macos_terminal_key_down(&event, on), mode).unwrap(),
+        b"\x1b[97;65:2u"
+    );
+    let up = key_up_event("a", Some("a"), gpui::Modifiers::default());
+    assert_eq!(
+        terminal_key_release_bytes_with_mode(&up, mode).unwrap(),
+        b"\x1b[97;65:3u"
+    );
+    let shift = key_event("a", Some("A"), gpui::Modifiers::shift());
+    assert_eq!(
+        terminal_key_bytes_with_mode(&shift, mode).unwrap(),
+        b"\x1b[97:65:97;66:1;65u"
+    );
+}
+
+#[test]
 fn kitty_keyboard_disambiguates_text_and_ambiguous_keys() {
     let mode = TerminalKeyMode {
         application_cursor: false,
@@ -398,7 +473,8 @@ fn kitty_keyboard_disambiguates_text_and_ambiguous_keys() {
         kitty_keyboard_report_alternate_keys: false,
         kitty_keyboard_report_all_keys_as_esc: false,
         kitty_keyboard_report_associated_text: false,
-        alt_arrows_word_jump: false,
+        kitty_keyboard_caps_lock: false,
+        alt_as_meta: false,
     };
 
     let event = key_event("a", Some("a"), mods(false, false, true));
@@ -442,7 +518,8 @@ fn kitty_keyboard_reports_event_types_and_all_keys() {
         kitty_keyboard_report_alternate_keys: false,
         kitty_keyboard_report_all_keys_as_esc: true,
         kitty_keyboard_report_associated_text: false,
-        alt_arrows_word_jump: false,
+        kitty_keyboard_caps_lock: false,
+        alt_as_meta: false,
     };
 
     let event = key_event("x", Some("x"), mods(false, false, false));
@@ -487,7 +564,8 @@ fn kitty_keyboard_reports_alternate_keys_and_associated_text() {
         kitty_keyboard_report_alternate_keys: true,
         kitty_keyboard_report_all_keys_as_esc: true,
         kitty_keyboard_report_associated_text: true,
-        alt_arrows_word_jump: false,
+        kitty_keyboard_caps_lock: false,
+        alt_as_meta: false,
     };
 
     let event = key_event("a", Some("A"), mods(true, false, false));
@@ -559,7 +637,7 @@ fn ctrl_minus_and_ctrl_underscore_send_unit_separator() {
 
 fn word_jump_mode() -> TerminalKeyMode {
     TerminalKeyMode {
-        alt_arrows_word_jump: true,
+        alt_as_meta: true,
         ..TerminalKeyMode::default()
     }
 }

@@ -22,8 +22,21 @@ use nyaterm_ui::{
 use rust_i18n::t;
 use std::sync::Arc;
 
+mod cpu;
+mod disk;
+mod history_chart;
+mod memory;
 mod network;
-pub(crate) use network::NetworkCardPresentation;
+mod system;
+
+pub(crate) struct StatsControls {
+    pub now: std::time::Instant,
+    pub interval: std::time::Duration,
+    pub scroll: gpui::ScrollHandle,
+    pub network_select: Entity<NyaSelectState>,
+    pub disk_select: Entity<NyaSelectState>,
+}
+
 use network::resource_network_card;
 
 #[derive(Clone, Copy)]
@@ -62,8 +75,7 @@ pub(crate) fn stats_panel(
     has_session: bool,
     show_users: bool,
     stats_state: StatsPresentationState,
-    network_select: Entity<NyaSelectState>,
-    network_presentation: NetworkCardPresentation,
+    controls: StatsControls,
     cx: &mut Context<RemoteMonitorPanel>,
 ) -> gpui::AnyElement {
     let palette = chrome.palette;
@@ -92,48 +104,11 @@ pub(crate) fn stats_panel(
             .into_any_element();
     };
 
-    let memory_total = stats.memory.used.saturating_add(stats.memory.available);
-    let memory_percent = if memory_total > 0 {
-        stats.memory.used as f64 / memory_total as f64 * 100.
-    } else {
-        0.
+    let window = crate::history::history_window(controls.interval);
+    let axis = history_chart::TimeAxis {
+        window,
+        range: stats_state.charts.x_range(controls.now, window),
     };
-    let cpu_usage = stats.cpu.usage;
-    let system_label = t!("resourceMonitor.system").to_string();
-    let hostname_label = t!("resourceMonitor.hostname").to_string();
-    let arch_label = t!("resourceMonitor.arch").to_string();
-    let os_label = t!("resourceMonitor.os").to_string();
-    let uptime_label = t!("resourceMonitor.uptime").to_string();
-    let cpu_label = t!("resourceMonitor.cpu").to_string();
-    let cpu_average_label = t!("resourceMonitor.cpuAvgUsage").to_string();
-    let load_1_label = t!("resourceMonitor.Load1").to_string();
-    let load_5_label = t!("resourceMonitor.Load5").to_string();
-    let load_15_label = t!("resourceMonitor.Load15").to_string();
-    let memory_label = t!("resourceMonitor.memory").to_string();
-    let available_label = t!("resourceMonitor.available").to_string();
-    let cached_label = t!("resourceMonitor.cached").to_string();
-    let disk_label = t!("resourceMonitor.disk").to_string();
-
-    let mut disk_rows = div().flex().flex_col();
-    if stats.disks.is_empty() {
-        disk_rows = disk_rows.child(resource_empty_value(palette));
-    } else {
-        let total = stats.disks.len();
-        for (index, disk) in stats.disks.iter().enumerate() {
-            disk_rows = disk_rows.child(resource_disk_row(
-                palette,
-                &disk.mount,
-                disk.total,
-                disk.available,
-                disk.use_percent,
-                available_label.clone(),
-                ResourceRowPosition {
-                    first: index == 0,
-                    last: index + 1 == total,
-                },
-            ));
-        }
-    }
 
     div()
         .size_full()
@@ -149,255 +124,37 @@ pub(crate) fn stats_panel(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .when(stats_state.error, |body| body.child(div().text_size(px(11.)).text_color(rgb(palette.text_muted)).child(t!("resourceMonitor.networkRefreshFailed"))))
-                    .child(resource_section_card_with_action(
-                        palette,
-                        "icons/conn/server.svg",
-                        system_label,
-                        show_users.then(|| login_users_action(stats, palette)),
+                .when(stats_state.error, |body| {
+                    body.child(
                         div()
-                            .grid()
-                            .grid_cols(2)
-                            .gap_x_3()
-                            .gap_y_1()
-                            .child(resource_info_cell(
-                                palette,
-                                hostname_label,
-                                if stats.system.hostname.trim().is_empty() {
-                                    "remote".to_string()
-                                } else {
-                                    stats.system.hostname.clone()
-                                },
-                            ))
-                            .child(
-                                resource_info_cell(
-                                    palette,
-                                    arch_label,
-                                    stats.system.arch.clone(),
-                                )
-                                .text_right(),
-                            )
-                            .child(resource_info_cell(palette, os_label, stats.system.os.clone()))
-                            .child(
-                                resource_info_cell(
-                                    palette,
-                                    uptime_label,
-                                    format_resource_uptime(stats.system.uptime_sec),
-                                )
-                                .text_right(),
-                            ),
-                    ))
-                    .child(resource_section_card_with_action(
-                        palette,
-                        "icons/resources.svg",
-                        cpu_label.clone(),
-                        (!stats.cpu.per_core.is_empty()).then(|| {
-                            resource_details_toggle(
-                                palette,
-                                "stats-cpu-cores-toggle",
-                                format!("{} {cpu_label}", stats.cpu.per_core.len()),
-                                stats_state.cpu_expanded,
-                                || RemoteMonitorAction::ToggleCpu,
-                                cx,
-                            ).into_any_element()
-                        }),
-                        div()
-                            .debug_selector(|| "stats-cpu-body".to_string())
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(resource_ring_gauge(
-                                        palette,
-                                        "stats-cpu-ring",
-                                        stats.cpu.usage,
-                                        format_resource_percent(cpu_usage),
-                                    ))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_baseline()
-                                                    .justify_between()
-                                                    .gap_2()
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(11.))
-                                                            .text_color(rgb(palette.text_muted))
-                                                            .child(cpu_average_label),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .font_family(
-                                                                gpui_code_font_family(),
-                                                            )
-                                                            .text_size(px(13.))
-                                                            .font_weight(FontWeight(700.))
-                                                            .text_color(usage_color(
-                                                                palette,
-                                                                cpu_usage.unwrap_or(0.) / 100.,
-                                                            ))
-                                                            .child(format_optional_percent_decimal(cpu_usage)),
-                                                    ),
-                                            )
-                                            .child(resource_progress_bar(
-                                                palette,
-                                                cpu_usage.unwrap_or(0.) / 100.,
-                                            ))
-                                            .child(
-                                                div()
-                                                    .text_right()
-                                                    .font_family(
-                                                        nyaterm_ui::presentation::gpui_code_font_family(),
-                                                    )
-                                                    .text_size(px(10.))
-                                                    .text_color(rgb(palette.text_dimmed))
-                                                    .child(if cpu_usage.is_some() { format!("{}C", stats.cpu.cores) } else { t!("resourceMonitor.sampling").to_string() }),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .grid()
-                                    .grid_cols(3)
-                                    .gap_1()
-                                    .child(resource_load_badge(
-                                        palette,
-                                        load_1_label,
-                                        stats.load.load1,
-                                    ))
-                                    .child(resource_load_badge(
-                                        palette,
-                                        load_5_label,
-                                        stats.load.load5,
-                                    ))
-                                    .child(resource_load_badge(
-                                        palette,
-                                        load_15_label,
-                                        stats.load.load15,
-                                    )),
-                            )
-                            .when(stats_state.cpu_expanded && !stats.cpu.per_core.is_empty(), |this| {
-                                this.child(cpu_core_details(palette, &stats.cpu.per_core))
-                            }),
-                    ))
-                    .child(resource_section_card_with_action(
-                        palette,
-                        "icons/processes.svg",
-                        memory_label,
-                        Some(resource_details_toggle(
-                            palette,
-                            "stats-memory-toggle",
-                            t!("resourceMonitor.memoryDetails").to_string(),
-                            stats_state.memory_expanded,
-                            || RemoteMonitorAction::ToggleMemory,
-                            cx,
-                        ).into_any_element()),
-                        div()
-                            .debug_selector(|| "stats-memory-body".to_string())
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(resource_ring_gauge(
-                                        palette,
-                                        "stats-memory-ring",
-                                        Some(memory_percent),
-                                        format!("{memory_percent:.0}%"),
-                                    ))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_baseline()
-                                                    .justify_between()
-                                                    .gap_2()
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(11.))
-                                                            .text_color(rgb(palette.text_muted))
-                                                            .child("RAM"),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .font_family(
-                                                                nyaterm_ui::presentation::gpui_code_font_family(),
-                                                            )
-                                                            .text_size(px(13.))
-                                                            .font_weight(FontWeight(700.))
-                                                            .text_color(usage_color(
-                                                                palette,
-                                                                memory_percent / 100.,
-                                                            ))
-                                                            .child(format!("{memory_percent:.0}%")),
-                                                    ),
-                                            )
-                                            .child(resource_progress_bar(
-                                                palette,
-                                                memory_percent / 100.,
-                                            ))
-                                            .child(
-                                                div()
-                                                    .font_family(
-                                                        nyaterm_ui::presentation::gpui_code_font_family(),
-                                                    )
-                                                    .text_size(px(10.))
-                                                    .text_color(rgb(palette.text_muted))
-                                                    .child(format!(
-                                                        "{} / {}",
-                                                        format_resource_bytes(stats.memory.used),
-                                                        format_resource_bytes(memory_total)
-                                                    )),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap_x_3()
-                                    .gap_y_1()
-                                    .child(resource_metric_chip(
-                                        palette,
-                                        available_label,
-                                        format_resource_bytes(stats.memory.available),
-                                    ))
-                                    .child(resource_metric_chip(
-                                        palette,
-                                        cached_label,
-                                        format_resource_bytes(stats.memory.cached),
-                                    )),
-                            )
-                            .when(stats_state.memory_expanded, |this| {
-                                this.child(memory_details(palette, &stats.memory))
-                            }),
-                    ))
-                .child(resource_network_card(palette, &stats_state, &network_select, &network_presentation, cx))
-                .child(resource_section_card(palette, "icons/file/storage.svg", disk_label, disk_rows))
+                            .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
+                            .text_color(rgb(palette.text_muted))
+                            .child(t!("resourceMonitor.networkRefreshFailed")),
+                    )
+                })
+                .child(system::card(palette, stats, show_users))
+                .child(cpu::card(palette, stats, &stats_state, axis, cx))
+                .child(memory::card(palette, stats, &stats_state, axis, cx))
+                .child(resource_network_card(
+                    palette,
+                    &stats_state,
+                    &controls.network_select,
+                    &controls.scroll,
+                    axis,
+                    cx,
+                ))
+                .child(disk::card(
+                    palette,
+                    stats,
+                    &stats_state,
+                    axis,
+                    &controls.disk_select,
+                    cx,
+                ))
                 .overflow_y_scrollbar()
                 .id(SharedString::from("stats-scroll")),
-            )
-            .into_any_element()
+        )
+        .into_any_element()
 }
 
 /// The GPU panel, rendered from a snapshot. See `stats_panel` on why there is no app.
@@ -757,7 +514,7 @@ fn accelerator_summary_grid(
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                         .text_color(rgb(palette.text_muted))
                         .child(label.to_string()),
                 )
@@ -767,8 +524,8 @@ fn accelerator_summary_grid(
                         .min_w_0()
                         .overflow_hidden()
                         .font_family(gpui_code_font_family())
-                        .text_size(px(14.))
-                        .font_weight(FontWeight(700.))
+                        .text_size(nyaterm_ui::typography::UI_BODY_REMS)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.text))
                         .whitespace_normal()
                         .child(value),
@@ -824,8 +581,8 @@ fn gpu_card(
                                 .min_w_0()
                                 .overflow_hidden()
                                 .font_family(gpui_code_font_family())
-                                .font_weight(FontWeight(700.))
-                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
                                 .text_color(rgb(palette.text))
                                 .whitespace_normal()
                                 .child(if gpu.name.trim().is_empty() {
@@ -928,8 +685,8 @@ fn npu_card(
                                 .min_w_0()
                                 .overflow_hidden()
                                 .font_family(gpui_code_font_family())
-                                .font_weight(FontWeight(700.))
-                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
                                 .text_color(rgb(palette.text))
                                 .whitespace_normal()
                                 .child(if npu.name.trim().is_empty() {
@@ -1047,8 +804,8 @@ fn accelerator_badge(palette: nyaterm_ui::ThemePalette, label: String, primary: 
         .px_1()
         .py(px(2.))
         .font_family(gpui_code_font_family())
-        .text_size(px(10.))
-        .font_weight(FontWeight(700.))
+        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(if primary {
             rgb(palette.link)
         } else {
@@ -1089,7 +846,7 @@ fn accelerator_metric_bar(
                 .items_start()
                 .justify_between()
                 .gap_2()
-                .text_size(px(11.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .child(
                     div()
                         .text_color(rgb(palette.text_muted))
@@ -1226,7 +983,7 @@ fn accelerator_detail_grid(
                 .py_1()
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                         .text_color(rgb(palette.text_muted))
                         .whitespace_normal()
                         .child(label.to_string()),
@@ -1238,7 +995,7 @@ fn accelerator_detail_grid(
                         .w_full()
                         .whitespace_normal()
                         .font_family(gpui_code_font_family())
-                        .text_size(px(11.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .text_color(rgb(palette.text))
                         .child(value),
                 ),
@@ -1272,7 +1029,7 @@ fn accelerator_process_section(
                 .border_color(rgb(palette.border))
                 .p_4()
                 .text_center()
-                .text_size(px(12.))
+                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
                 .text_color(rgb(palette.text_muted))
                 .child(empty_message.to_string()),
         );
@@ -1394,7 +1151,7 @@ fn accelerator_process_row(
                         .id(SharedString::from(format!("accelerator-process-{meta}")))
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
                         .text_color(rgb(palette.text))
                         .tooltip(move |window, cx| {
                             NyaTooltip::new(full_name.clone()).build(window, cx)
@@ -1409,7 +1166,7 @@ fn accelerator_process_row(
                         .justify_between()
                         .gap_x_2()
                         .font_family(gpui_code_font_family())
-                        .text_size(px(10.))
+                        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                         .text_color(rgb(palette.text_muted))
                         .child(meta)
                         .child(memory),
@@ -1701,7 +1458,7 @@ fn login_users_action(
     .small()
     .compact()
     .height(px(22.))
-    .text_size(px(11.))
+    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
     .tooltip(summary.clone());
     let (row_count, row_height) = if stats.login_sessions.is_empty() {
         (stats.users.len(), 24.)
@@ -1738,7 +1495,7 @@ fn login_users_action(
                 .flex_col()
                 .gap(px(2.))
                 .py(px(6.))
-                .line_height(px(16.))
+                .line_height(gpui::rems(1.0))
                 .when(index > 0, |row| {
                     row.border_t_1().border_color(rgb(palette.border))
                 })
@@ -1772,7 +1529,7 @@ fn login_users_action(
                         .items_center()
                         .gap_1()
                         .min_w_0()
-                        .text_size(px(11.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .text_color(rgb(palette.text_muted))
                         .child(
                             login_session_value(format!("stats-login-time-{index}"), login_time)
@@ -1801,7 +1558,7 @@ fn login_users_action(
             div()
                 .flex_none()
                 .h(px(row_height))
-                .line_height(px(16.))
+                .line_height(gpui::rems(1.0))
                 .py_1()
                 .flex()
                 .items_center()
@@ -1830,11 +1587,11 @@ fn login_users_action(
         .flex()
         .flex_col()
         .gap_2()
-        .text_size(px(12.))
+        .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
         .text_color(rgb(palette.text))
         .child(
             div()
-                .font_weight(FontWeight(700.))
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(t!("resourceMonitor.loginSessions").to_string()),
         )
         .child(div().text_color(rgb(palette.text_muted)).child(summary))
@@ -1895,8 +1652,8 @@ fn resource_section_card_with_action(
                     div()
                         .min_w_0()
                         .flex_1()
-                        .text_size(px(11.))
-                        .font_weight(FontWeight(700.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(palette.text))
                         .child(title),
                 )
@@ -1914,14 +1671,14 @@ fn resource_info_cell(
         .min_w_0()
         .child(
             div()
-                .text_size(px(10.))
+                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                 .text_color(rgb(palette.text_dimmed))
                 .child(label),
         )
         .child(
             div()
                 .font_family(nyaterm_ui::presentation::gpui_code_font_family())
-                .text_size(px(12.))
+                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
                 .font_weight(FontWeight(600.))
                 .text_color(rgb(palette.text))
                 .overflow_hidden()
@@ -1956,8 +1713,8 @@ fn resource_ring_gauge(
         .child(
             div()
                 .font_family(nyaterm_ui::presentation::gpui_code_font_family())
-                .text_size(px(12.))
-                .font_weight(FontWeight(700.))
+                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(usage_color(palette, ratio))
                 .child(label),
         )
@@ -1976,8 +1733,8 @@ fn resource_load_badge(palette: nyaterm_ui::ThemePalette, label: String, value: 
         .child(
             div()
                 .font_family(nyaterm_ui::presentation::gpui_code_font_family())
-                .text_size(px(12.))
-                .font_weight(FontWeight(700.))
+                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(palette.text))
                 .overflow_hidden()
                 .child(format!("{value:.2}")),
@@ -1985,7 +1742,7 @@ fn resource_load_badge(palette: nyaterm_ui::ThemePalette, label: String, value: 
         .child(
             div()
                 .mt(px(2.))
-                .text_size(px(9.))
+                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                 .text_color(rgb(palette.text_dimmed))
                 .overflow_hidden()
                 .child(label),
@@ -2003,90 +1760,23 @@ fn resource_metric_chip(
         .gap_1()
         .child(
             div()
-                .text_size(px(10.))
+                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                 .text_color(rgb(palette.text_dimmed))
                 .child(label),
         )
         .child(
             div()
                 .font_family(nyaterm_ui::presentation::gpui_code_font_family())
-                .text_size(px(11.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .text_color(rgb(palette.text_muted))
                 .child(value),
-        )
-}
-
-fn resource_disk_row(
-    palette: nyaterm_ui::ThemePalette,
-    mount: &str,
-    total: u64,
-    available: u64,
-    use_percent: u32,
-    available_label: String,
-    position: ResourceRowPosition,
-) -> gpui::Div {
-    let ResourceRowPosition { first, last } = position;
-    let ratio = use_percent as f64 / 100.;
-    div()
-        .when(!first, |this| this.pt_2())
-        .when(!last, |this| {
-            this.pb_2().border_b_1().border_color(rgb(palette.border))
-        })
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_baseline()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .font_family(nyaterm_ui::presentation::gpui_code_font_family())
-                        .text_size(px(12.))
-                        .font_weight(FontWeight(600.))
-                        .text_color(rgb(palette.text))
-                        .overflow_hidden()
-                        .child(truncate_preview(mount, 42)),
-                )
-                .child(
-                    div()
-                        .font_family(nyaterm_ui::presentation::gpui_code_font_family())
-                        .text_size(px(12.))
-                        .font_weight(FontWeight(700.))
-                        .text_color(usage_color(palette, ratio))
-                        .child(format!("{use_percent}%")),
-                ),
-        )
-        .child(resource_progress_bar(palette, ratio))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_x_2()
-                .gap_y_1()
-                .child(
-                    div()
-                        .font_family(nyaterm_ui::presentation::gpui_code_font_family())
-                        .text_size(px(10.))
-                        .text_color(rgb(palette.text_dimmed))
-                        .child(format_resource_bytes(total)),
-                )
-                .child(resource_metric_chip(
-                    palette,
-                    available_label,
-                    format_resource_bytes(available),
-                )),
         )
 }
 
 fn resource_empty_value(palette: nyaterm_ui::ThemePalette) -> gpui::Div {
     div()
         .py_2()
-        .text_size(px(12.))
+        .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
         .text_color(rgb(palette.text_dimmed))
         .child("-")
 }
@@ -2104,7 +1794,7 @@ fn resource_details_toggle(
         .small()
         .compact()
         .height(px(24.))
-        .text_size(px(11.))
+        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
         .text_color(rgb(palette.text_muted))
         .icon(if expanded {
             "icons/chevron-down.svg"
@@ -2180,7 +1870,7 @@ fn memory_details(palette: nyaterm_ui::ThemePalette, memory: &MemoryInfo) -> gpu
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .text_size(px(11.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .text_color(rgb(palette.text_muted))
                 .child(label)
                 .child(
@@ -2202,7 +1892,7 @@ fn memory_details(palette: nyaterm_ui::ThemePalette, memory: &MemoryInfo) -> gpu
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .text_size(px(11.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .text_color(rgb(palette.text_muted))
                         .child(t!("resourceMonitor.memorySwap").to_string())
                         .child(
@@ -2227,16 +1917,16 @@ fn memory_details(palette: nyaterm_ui::ThemePalette, memory: &MemoryInfo) -> gpu
 fn cpu_core_row(palette: nyaterm_ui::ThemePalette, index: u32, usage: f64) -> gpui::Div {
     let ratio = (usage / 100.).clamp(0., 1.);
     div()
-        .h(px(22.))
+        .h(gpui::rems(1.375))
         .flex()
         .items_center()
         .gap_1()
         .child(
             div()
-                .w(px(24.))
+                .w(gpui::rems(2.75))
                 .text_right()
                 .font_family(nyaterm_ui::presentation::gpui_code_font_family())
-                .text_size(px(10.))
+                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                 .text_color(rgb(palette.text_muted))
                 .child(format!("cpu{index}")),
         )
@@ -2249,10 +1939,10 @@ fn cpu_core_row(palette: nyaterm_ui::ThemePalette, index: u32, usage: f64) -> gp
         .child(div().flex_1().child(resource_progress_bar(palette, ratio)))
         .child(
             div()
-                .w(px(44.))
+                .w(gpui::rems(3.))
                 .text_right()
                 .font_family(nyaterm_ui::presentation::gpui_code_font_family())
-                .text_size(px(10.))
+                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                 .text_color(rgb(palette.text_muted))
                 .child(format!("{usage:.1}%")),
         )

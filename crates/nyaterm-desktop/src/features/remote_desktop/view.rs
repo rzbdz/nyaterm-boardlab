@@ -22,7 +22,6 @@ use super::runtime::errors::rdp_error_standard_security_selected;
 use super::runtime::lifecycle::RemoteDesktopRecovery;
 use super::runtime::{
     format_remote_desktop_error, rdp_error_is_logon_failure, rdp_error_requires_nla,
-    sanitize_error_message,
 };
 use super::state::RdpCertificatePrompt;
 use super::{REMOTE_DESKTOP_KEY_CONTEXT, RemoteDesktopShiftTab, RemoteDesktopTab};
@@ -155,7 +154,7 @@ impl NyaTermApp {
             let metadata = self.session.metadata(&session_id);
             let native_backend = metadata.is_some_and(|metadata| {
                 matches!(&metadata.launch_config, crate::models::SessionLaunchConfig::Rdp(config)
-                    if config.backend == nyaterm_remote_desktop::RdpBackend::Windows)
+                    if config.session.backend == nyaterm_remote_desktop::RdpBackend::Windows)
             });
             let source_connection_id =
                 metadata.and_then(|metadata| metadata.source_connection_id.clone());
@@ -177,15 +176,12 @@ impl NyaTermApp {
             let reenter_password = logon_failed && !auth_disabled && !native_backend;
             let details_open = session.error_details_open;
             let details_id = session_id.clone();
-            let technical_detail = sanitize_error_message(&error.message);
+            let (summary, technical_detail) =
+                format_remote_desktop_error(&error, auth_disabled, native_backend);
             // Copy both the actionable guidance and the raw protocol reason in one
             // click. Users repeatedly asked for a copyable error (#1451); the
             // selectable technical detail alone was too hidden to discover.
-            let copy_text = format!(
-                "{}\n\n{}",
-                format_remote_desktop_error(&error, auth_disabled),
-                technical_detail
-            );
+            let copy_text = format!("{summary}\n\n{technical_detail}");
             let retry_id = session_id.clone();
             let close_id = session_id.clone();
             return div()
@@ -198,7 +194,7 @@ impl NyaTermApp {
                 .bg(rgb(0x000000))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(nyaterm_ui::typography::UI_BODY_REMS)
                         .font_weight(FontWeight(600.))
                         .text_color(rgb(palette.danger))
                         .child(t!("remoteDesktop.connectionFailed")),
@@ -208,9 +204,9 @@ impl NyaTermApp {
                         .max_w(px(520.))
                         .px_6()
                         .text_center()
-                        .text_size(px(12.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .text_color(rgb(palette.text_dimmed))
-                        .child(format_remote_desktop_error(&error, auth_disabled)),
+                        .child(summary),
                 )
                 .child(
                     div()
@@ -240,7 +236,7 @@ impl NyaTermApp {
                                 div()
                                     .max_w(px(520.))
                                     .px_6()
-                                    .text_size(px(11.))
+                                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                     .text_color(rgb(palette.text_dimmed))
                                     // Selectable, because the protocol reason is exactly what
                                     // gets pasted into a bug report; the window root turns
@@ -399,7 +395,7 @@ impl NyaTermApp {
                 .bg(rgb(0x000000))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(nyaterm_ui::typography::UI_BODY_REMS)
                         .font_weight(FontWeight(600.))
                         .text_color(rgb(palette.text))
                         .child(t!("remoteDesktop.disconnected")),
@@ -448,7 +444,7 @@ impl NyaTermApp {
             let detail = match session.state {
                 RemoteDesktopViewState::Connecting => t!("remoteDesktop.connecting"),
                 RemoteDesktopViewState::Disconnecting => {
-                    Cow::Borrowed("Disconnecting Remote Desktop session...")
+                    Cow::Borrowed("Disconnecting Remote Desktop session…")
                 }
                 RemoteDesktopViewState::Disconnected => {
                     Cow::Borrowed("Remote Desktop session is disconnected.")
@@ -960,7 +956,7 @@ impl NyaTermApp {
             .bg(rgb(0x000000))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(nyaterm_ui::typography::UI_SUBTITLE_REMS)
                     .font_weight(FontWeight(600.))
                     .text_color(rgb(palette.warning))
                     .child(title),
@@ -968,7 +964,7 @@ impl NyaTermApp {
             .child(
                 div()
                     .max_w(px(620.))
-                    .text_size(px(12.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.text_dimmed))
                     .child(detail),
             )
@@ -1040,14 +1036,14 @@ impl NyaTermApp {
             .bg(rgb(0x000000))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(nyaterm_ui::typography::UI_BODY_REMS)
                     .font_weight(FontWeight(600.))
                     .text_color(rgb(palette.text))
                     .child(title),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.text_dimmed))
                     .child(detail),
             )

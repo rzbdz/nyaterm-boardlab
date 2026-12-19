@@ -265,6 +265,10 @@ impl NyaTermApp {
                     NyaInputEvent::Changed(text) => {
                         app.on_text_input_changed(subscription_id.clone(), text.clone(), cx);
                     }
+                    // Enter can deliver Submitted after the dialog validated the field.
+                    // Only an edit should clear the snapshot password error.
+                    NyaInputEvent::Submitted(_)
+                        if subscription_id.as_ref() == "snapshot-password.value" => {}
                     NyaInputEvent::Submitted(text) => {
                         app.on_text_input_changed(subscription_id.clone(), text.clone(), cx);
                         if let Some(host) = subscription_id.strip_prefix("tmux.command.") {
@@ -272,7 +276,10 @@ impl NyaTermApp {
                         } else if subscription_id.as_ref() == "ai.chat.prompt" {
                             if app.ai.chat_mention_is_open() {
                                 app.select_ai_mention_candidate(cx);
-                            } else if !app.ai.chat_or_agent_is_running() {
+                            } else if !app.ai.chat_or_agent_is_running()
+                                && !app.pick_note(None, cx)
+                                && !app.pick_skill(cx)
+                            {
                                 // The draft stays editable during a run; Enter
                                 // must neither start nor queue a second request.
                                 app.start_ai_ask(cx);
@@ -477,6 +484,17 @@ impl NyaTermApp {
         }
     }
 
+    pub(in crate::features) fn sync_terminal_spacing_input(
+        &mut self,
+        field: crate::features::settings::spacing::TerminalSpacing,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(input) = self.text_inputs.number_fields.get(field.input_id()) {
+            let text = field.value(self.settings.summary()).to_string();
+            input.update(cx, |input, cx| input.set_content_silent(&text, cx));
+        }
+    }
+
     pub(in crate::features) fn reset_number_input(
         &mut self,
         id: &str,
@@ -516,6 +534,13 @@ impl NyaTermApp {
             self.apply_ai_number_input(rest, &text, cx);
         } else if let Some(rest) = id.strip_prefix("cloud-sync.number.") {
             self.apply_cloud_sync_number_input(rest, &text, cx);
+        } else if let Some(field) = crate::features::settings::spacing::TerminalSpacing::ALL
+            .into_iter()
+            .find(|field| id.as_ref() == field.input_id())
+        {
+            if let Ok(value) = text.parse() {
+                self.set_terminal_spacing(field, value, cx);
+            }
         } else if let Some(rest) = id.strip_prefix("appearance.number.") {
             self.apply_appearance_number_input(rest, &text, cx);
         } else if let Some(rest) = id.strip_prefix("session.number.") {
@@ -579,6 +604,8 @@ impl NyaTermApp {
             }
         } else if let Some(field) = id.strip_prefix("security.editor.") {
             self.apply_security_editor_input(field, text, cx);
+        } else if let Some(field) = id.strip_prefix("skill.") {
+            self.skill_input(field, text, cx);
         } else if id.as_ref() == "ai.chat.prompt" {
             self.apply_ai_prompt(text, cx);
         } else if id.as_ref() == "ai.model-search" {
@@ -684,6 +711,8 @@ impl NyaTermApp {
             self.apply_transfer_default_editor(text, cx);
         } else if id.as_ref() == "settings.transfer.default-permissions" {
             self.apply_transfer_file_permissions(text, cx);
+        } else if id.as_ref() == "security.search" {
+            cx.notify();
         } else if id.starts_with("networktools.") {
             // The configuration form derives its field errors from the current
             // input values on every render, so typing must repaint the window.
@@ -705,6 +734,15 @@ impl NyaTermApp {
     }
 
     fn apply_settings_number_input(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
+        if id == "terminal-scrollback-lines" {
+            let text = text.trim();
+            if text == "∞" || text.eq_ignore_ascii_case("inf") {
+                self.set_terminal_scrollback_lines(0, cx);
+            } else if let Some(lines) = parse_u32_input(text) {
+                self.set_terminal_scrollback_lines(lines.max(100), cx);
+            }
+            return;
+        }
         let Some(value) = parse_u32_input(text) else {
             return;
         };
@@ -715,7 +753,6 @@ impl NyaTermApp {
                 self.set_duplicate_session_command_delay(value, cx)
             }
             "idle-lock-minutes" => self.set_idle_lock_minutes(value, cx),
-            "terminal-scrollback-lines" => self.set_terminal_scrollback_lines(value, cx),
             "terminal-keep-alive-interval" => self.set_terminal_keep_alive_interval(value, cx),
             "remote-stats-interval" => self.set_remote_stats_interval(value, cx),
             "gpu-monitor-interval" => self.set_gpu_monitor_interval(value, cx),

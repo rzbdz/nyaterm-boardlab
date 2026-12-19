@@ -22,7 +22,6 @@ mod trust;
 use super::state::resize::RESIZE_DEBOUNCE;
 pub(super) use errors::{
     format_remote_desktop_error, rdp_error_is_logon_failure, rdp_error_requires_nla,
-    sanitize_error_message,
 };
 #[cfg(test)]
 use events::MAINTENANCE_INTERVAL;
@@ -48,6 +47,8 @@ use input::remote_committed_text_supported;
 use input::remote_cursor_repaint_interval;
 #[cfg(test)]
 use input::remote_modifier_transitions;
+#[cfg(test)]
+use input::swap_control_and_platform;
 #[cfg(test)]
 use input::vnc_input_allowed;
 #[cfg(test)]

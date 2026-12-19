@@ -24,6 +24,44 @@ use nyaterm_terminal::action_links::prepare_terminal_frame_action_links;
 use std::sync::Arc;
 
 #[test]
+fn frame_drain_preserves_unapplied_output_in_order_when_budget_expires() {
+    use super::fixtures::{output_frame, snapshot_frame};
+    use crate::features::test_support::app_with_visible_local_session;
+    use crate::models::TerminalFrameEvent;
+    use crate::test_support::{TestAppCleanup, TestConfigDir};
+    use gpui::{AppContext as _, TestAppContext};
+    use std::time::Duration;
+
+    let dir = TestConfigDir::new("nyaterm-frame-drain-budget");
+    let mut cx = TestAppContext::single();
+    let _cleanup = TestAppCleanup::new(&cx);
+    let app = app_with_visible_local_session(&mut cx, dir.path(), "active");
+    cx.update_entity(&app, |app, cx| {
+        let metadata = app.session.metadata("active").unwrap().clone();
+        for id in ["first", "second"] {
+            app.session.register_session_metadata(id, metadata.clone());
+        }
+        app.terminal.view.pending_frame_events.extend([
+            output_frame("active", 1),
+            output_frame("first", 2),
+            output_frame("second", 3),
+            snapshot_frame("active", 0),
+        ]);
+
+        app.drain_terminal_frame_events_with_budget(cx, 4, Duration::ZERO);
+        let pending = &app.terminal.view.pending_frame_events;
+        assert_eq!(pending.len(), 3);
+        assert!(matches!(&pending[0], TerminalFrameEvent::Output(f) if f.session_id == "first"));
+        assert!(matches!(&pending[1], TerminalFrameEvent::Output(f) if f.session_id == "second"));
+        assert!(matches!(&pending[2], TerminalFrameEvent::Snapshot(_)));
+
+        app.flush_terminal_frames_for_test(cx);
+        assert_eq!(app.terminal.session_output("first"), Some("rev-2"));
+        assert_eq!(app.terminal.session_output("second"), Some("rev-3"));
+    });
+}
+
+#[test]
 fn late_folded_snapshot_cannot_hide_output_after_disabling_command_rail() {
     use crate::features::test_support::app_with_visible_local_session;
     use crate::models::{TerminalFrameSnapshotEvent, TerminalFrameSnapshotPurpose};
@@ -958,5 +996,59 @@ fn wrap_changes_reject_late_frames_without_completing_new_requests_or_losing_out
         assert!(view.priority_pending_snapshot_offsets.contains(&0));
         assert!(view.frame_snapshot.is_none());
         assert_eq!(view.output, format!("{before_output}queued text"));
+    });
+}
+
+#[test]
+fn terminal_attention_follows_window_visibility_and_survives_transfer() {
+    use super::fixtures::output_frame;
+    use crate::features::test_support::app_with_visible_local_session;
+    use crate::models::TerminalFrameEvent;
+    use crate::models::terminal::attention::TabIndicator;
+    use crate::test_support::{TestAppCleanup, TestConfigDir};
+    use gpui::{AppContext, TestAppContext};
+
+    let dir = TestConfigDir::new("nyaterm-terminal-attention");
+    let mut cx = TestAppContext::single();
+    let _cleanup = TestAppCleanup::new(&cx);
+    let app = app_with_visible_local_session(&mut cx, dir.path(), "s1");
+    let frame = |revision, bell| {
+        let TerminalFrameEvent::Output(mut frame) = output_frame("s1", revision) else {
+            unreachable!()
+        };
+        frame.effects.bell = bell;
+        frame
+    };
+    cx.update_entity(&app, |app, cx| {
+        app.settings.toggle_terminal_bell();
+        app.settings.toggle_terminal_tab_activity();
+        app.sync_terminal_attention(true, cx);
+        app.apply_terminal_output_frame(frame(1, true), cx);
+        assert_eq!(app.terminal.tab_indicator("s1"), TabIndicator::None);
+        app.sync_terminal_attention(false, cx);
+        assert!(
+            app.apply_terminal_output_frame(frame(2, false), cx)
+                .chrome_dirty
+        );
+        assert_eq!(app.terminal.tab_indicator("s1"), TabIndicator::Activity);
+        assert!(
+            app.apply_terminal_output_frame(frame(3, true), cx)
+                .chrome_dirty
+        );
+        assert!(
+            !app.apply_terminal_output_frame(frame(4, true), cx)
+                .chrome_dirty
+        );
+        assert!(app.sync_terminal_attention(false, cx));
+        let frames = app
+            .terminal
+            .prepare_sessions_for_transfer(&["s1".into()])
+            .unwrap();
+        let bundle = app.terminal.detach_sessions_for_transfer(frames);
+        assert!(!app.sync_terminal_attention(false, cx));
+        assert!(app.terminal.attach_sessions_from_transfer(bundle).is_ok());
+        assert_eq!(app.terminal.tab_indicator("s1"), TabIndicator::Bell);
+        assert!(!app.sync_terminal_attention(true, cx));
+        assert_eq!(app.terminal.tab_indicator("s1"), TabIndicator::None);
     });
 }

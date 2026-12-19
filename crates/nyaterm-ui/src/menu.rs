@@ -4,9 +4,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, ClickEvent, Context, FocusHandle, Focusable as _, Global,
-    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled,
-    WeakEntity, Window, WindowId, div, prelude::FluentBuilder as _, px, rgb,
+    Anchor, AnyElement, App, ClickEvent, Context, ElementId, FocusHandle, Focusable as _, Global,
+    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, WindowId, div,
+    prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Cancel, Confirm};
@@ -17,6 +18,10 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
 };
 
+use crate::button::NyaButtonVariant;
+use crate::tooltip::NyaTooltip;
+use crate::typography::UI_MICRO_REMS;
+
 type MenuClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type MenuOpenChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 type ContextMenuItemsBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Vec<NyaMenuItem>>;
@@ -25,7 +30,6 @@ const NYA_MENU_WIDTH: f32 = 220.;
 const NYA_MENU_ICON_SLOT_WIDTH: f32 = 24.;
 const NYA_MENU_ITEM_GAP: f32 = 8.;
 const NYA_SUBMENU_OVERLAP: f32 = 8.;
-const NYA_MENU_ICON_OPTICAL_OFFSET_Y: f32 = 1.;
 
 #[derive(Default)]
 struct PopupFocusRegistry(HashMap<WindowId, Vec<(WeakEntity<PopupMenu>, FocusHandle)>>);
@@ -67,45 +71,60 @@ pub fn nya_popup_menu_is_active(window: &Window, cx: &mut App) -> bool {
 fn submenu_direction_probe_width(
     items: &[NyaMenuItem],
     parent_min_width: Option<Pixels>,
+    metrics: crate::sizing::UiMetrics,
     pointer_x: Pixels,
     window_width: Pixels,
 ) -> Option<Pixels> {
+    let scaled_width = |width: Option<Pixels>| {
+        px(metrics.menu_default_width(width.map(f32::from).unwrap_or(NYA_MENU_WIDTH)))
+    };
     let child_width = items
         .iter()
         .filter_map(|item| item.children().map(|_| item.submenu_min_width))
-        .map(|width| width.unwrap_or(px(NYA_MENU_WIDTH)))
+        .map(scaled_width)
         .max_by(|left, right| f32::from(*left).total_cmp(&f32::from(*right)))?;
-    let parent_width = parent_min_width.unwrap_or(px(NYA_MENU_WIDTH));
+    let parent_width = scaled_width(parent_min_width);
     let parent_and_child = parent_width + child_width - px(NYA_SUBMENU_OVERLAP);
     (pointer_x + parent_and_child > window_width).then_some(parent_and_child)
 }
 
 fn nya_popup_menu_appearance(metrics: crate::sizing::UiMetrics) -> PopupMenuAppearance {
     PopupMenuAppearance::new()
-        .row_height(px(metrics.choose(28., 24.)))
-        .font_size(px(12.))
-        .icon_size(px(16.))
+        .row_height(px(metrics.menu_row_height()))
+        .font_size(px(metrics.menu_font_size()))
+        .icon_size(px(metrics.menu_icon_size()))
         .icon_slot_width(px(NYA_MENU_ICON_SLOT_WIDTH))
         .horizontal_padding(px(metrics.padding()))
         .item_gap(px(metrics.choose(NYA_MENU_ITEM_GAP, 4.)))
-        .content_padding(px(4.))
-        .row_gap(px(0.))
+        .content_padding(px(5.))
+        .row_gap(px(1.))
         .separator_thickness(px(1.))
         .separator_vertical_margin(px(4.))
-        .separator_horizontal_margin(px(0.))
+        .separator_horizontal_margin(px(4.))
         .disabled_opacity(0.5)
-        .item_radius(px(4.))
+        .item_radius(px(5.))
 }
 
+#[cfg(test)]
 fn resolved_menu_widths(
     min_width: Option<Pixels>,
     max_width: Option<Pixels>,
 ) -> (Option<Pixels>, Option<Pixels>) {
+    resolved_menu_widths_for_metrics(min_width, max_width, crate::sizing::UiMetrics::default())
+}
+
+fn resolved_menu_widths_for_metrics(
+    min_width: Option<Pixels>,
+    max_width: Option<Pixels>,
+    metrics: crate::sizing::UiMetrics,
+) -> (Option<Pixels>, Option<Pixels>) {
     if min_width.is_none() && max_width.is_none() {
-        let width = px(NYA_MENU_WIDTH);
+        let width = px(metrics.menu_default_width(NYA_MENU_WIDTH));
         (Some(width), Some(width))
     } else {
-        (min_width, max_width)
+        let scaled_min = min_width.map(|w| px(metrics.menu_default_width(f32::from(w))));
+        let scaled_max = max_width.map(|w| px(metrics.menu_default_width(f32::from(w))));
+        (scaled_min, scaled_max)
     }
 }
 
@@ -128,12 +147,11 @@ pub(crate) fn style_nya_popup_menu(
         .entry(window.window_handle().window_id())
         .or_default()
         .push(entry);
-    let (min_width, max_width) = resolved_menu_widths(min_width, max_width);
-    menu.appearance(nya_popup_menu_appearance(crate::sizing::window_ui_metrics(
-        window, cx,
-    )))
-    .when_some(min_width, |menu, width| menu.min_w(width))
-    .when_some(max_width, |menu, width| menu.max_w(width))
+    let metrics = crate::sizing::window_ui_metrics(window, cx);
+    let (min_width, max_width) = resolved_menu_widths_for_metrics(min_width, max_width, metrics);
+    menu.appearance(nya_popup_menu_appearance(metrics))
+        .when_some(min_width, |menu, width| menu.min_w(width))
+        .when_some(max_width, |menu, width| menu.max_w(width))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -176,6 +194,8 @@ pub struct NyaMenuItem {
     swatch_text_color: Option<u32>,
     shortcut: Option<SharedString>,
     status: Option<(SharedString, u32)>,
+    /// Hover hint for rows whose label has to stay short.
+    tooltip: Option<SharedString>,
     disabled: bool,
     checked: bool,
     danger: bool,
@@ -225,6 +245,7 @@ impl NyaMenuItem {
             swatch_text_color: None,
             shortcut: None,
             status: None,
+            tooltip: None,
             disabled: false,
             checked: false,
             danger: false,
@@ -325,6 +346,13 @@ impl NyaMenuItem {
         self
     }
 
+    /// Hover hint for this row, for labels that cannot spell everything out at
+    /// the menu's width.
+    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
     pub fn submenu_min_width(mut self, width: Pixels) -> Self {
         self.submenu_min_width = Some(width);
         self
@@ -346,6 +374,16 @@ impl NyaMenuItem {
     ) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
+    }
+
+    /// Stable id for rows that render their own tooltip hitbox, derived from the
+    /// row's own content so sibling rows do not share state.
+    fn tooltip_id(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.label.hash(&mut hasher);
+        self.tooltip.hash(&mut hasher);
+        hasher.finish()
     }
 
     #[doc(hidden)]
@@ -501,7 +539,7 @@ impl NyaMenuItem {
                                             div()
                                                 .w_full()
                                                 .text_center()
-                                                .text_size(px(10.))
+                                                .text_size(UI_MICRO_REMS)
                                                 .child(label),
                                         ),
                                 );
@@ -708,14 +746,18 @@ impl NyaMenuItem {
             || self.shortcut.is_some()
             || self.status.is_some()
             || self.label_indent.is_some()
+            || self.tooltip.is_some()
         {
             let label = self.label.clone();
             let shortcut = self.shortcut.clone();
             let status = self.status.clone();
+            let tooltip = self.tooltip.clone();
+            let tooltip_id = self.tooltip_id();
+            let truncate_label = tooltip.is_some();
             let danger = self.danger;
             let label_indent = self.label_indent;
             PopupMenuItem::element(move |_, cx| {
-                div()
+                let row = div()
                     .flex_1()
                     .flex()
                     .items_center()
@@ -730,14 +772,17 @@ impl NyaMenuItem {
                         div()
                             .min_w_0()
                             .flex_1()
+                            .when(truncate_label, |this| this.truncate())
                             .when_some(label_indent, |this, indent| this.pl(indent))
+                            .debug_selector(|| "nya-menu-action-label".into())
+                            .line_height(gpui::relative(1.5))
                             .child(label.clone()),
                     )
                     .when_some(shortcut.clone(), |this, shortcut| {
                         this.child(
                             div()
                                 .flex_none()
-                                .text_xs()
+                                .text_size(crate::typography::UI_CAPTION_REMS)
                                 .text_color(cx.theme().muted_foreground)
                                 .child(shortcut),
                         )
@@ -746,11 +791,25 @@ impl NyaMenuItem {
                         this.child(
                             div()
                                 .flex_none()
-                                .text_size(px(10.))
+                                .text_size(UI_MICRO_REMS)
                                 .text_color(rgb(color))
                                 .child(label),
                         )
-                    })
+                    });
+                match tooltip.clone() {
+                    // Row tooltips need their own hitbox, so the row carries an
+                    // id derived from its content instead of a shared one.
+                    Some(tooltip) => row
+                        .id(ElementId::NamedInteger(
+                            SharedString::from("nya-menu-item-tooltip"),
+                            tooltip_id,
+                        ))
+                        .tooltip(move |window, cx| {
+                            NyaTooltip::new(tooltip.clone()).build(window, cx)
+                        })
+                        .into_any_element(),
+                    None => row.into_any_element(),
+                }
             })
         } else {
             PopupMenuItem::new(self.label.clone())
@@ -782,10 +841,7 @@ impl NyaMenuItem {
             icon.text_color(cx.theme().muted_foreground)
         };
 
-        // GPUI centers the icon box against the text line box, but the visible
-        // glyphs in our UI fonts sit slightly below that line box's midpoint.
-        // Offset the icon ink without changing layout so the two look centered.
-        Some(icon.relative().top(px(NYA_MENU_ICON_OPTICAL_OFFSET_Y)))
+        Some(icon)
     }
 }
 
@@ -795,6 +851,8 @@ pub struct NyaDropdownMenu {
     label: Option<SharedString>,
     content: Option<AnyElement>,
     select_trigger: bool,
+    variant: NyaButtonVariant,
+    regular_size: bool,
     icon_path: Option<SharedString>,
     icon_size: Option<Pixels>,
     tooltip: Option<SharedString>,
@@ -825,6 +883,8 @@ impl NyaDropdownMenu {
             label: None,
             content: None,
             select_trigger: false,
+            variant: NyaButtonVariant::Ghost,
+            regular_size: false,
             icon_path: None,
             icon_size: None,
             tooltip: None,
@@ -856,6 +916,19 @@ impl NyaDropdownMenu {
     /// A bordered, full-width choice button with a trailing dropdown indicator.
     pub fn select_trigger(mut self) -> Self {
         self.select_trigger = true;
+        self
+    }
+
+    /// Shared button styling for a trigger that sits next to ordinary
+    /// `NyaButton`s. Ignored by `select_trigger`, which keeps its own treatment.
+    pub fn variant(mut self, variant: NyaButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    /// Match the default `NyaButton` height instead of the compact menu size.
+    pub fn regular_size(mut self) -> Self {
+        self.regular_size = true;
         self
     }
 
@@ -954,7 +1027,10 @@ impl NyaDropdownMenu {
 
 impl RenderOnce for NyaDropdownMenu {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let mut trigger = Button::new(self.id.clone()).small();
+        let mut trigger = Button::new(self.id.clone());
+        if !self.regular_size {
+            trigger = trigger.small();
+        }
         // Icon-only and composed triggers still need a name in the focus tree.
         if self.label.is_none()
             && let Some(tooltip) = &self.tooltip
@@ -977,7 +1053,12 @@ impl RenderOnce for NyaDropdownMenu {
                 .dropdown_caret(true)
                 .child(content);
         } else {
-            trigger = trigger.ghost();
+            trigger = match self.variant {
+                NyaButtonVariant::Primary => trigger.primary(),
+                NyaButtonVariant::Secondary => trigger,
+                NyaButtonVariant::Ghost => trigger.ghost(),
+                NyaButtonVariant::Danger => trigger.danger(),
+            };
             if let Some(label) = self.label {
                 trigger = trigger.label(label);
             }
@@ -1145,6 +1226,7 @@ where
                 let direction_probe_width = submenu_direction_probe_width(
                     &items,
                     min_width,
+                    crate::sizing::window_ui_metrics(window, cx),
                     window.mouse_position().x,
                     window.bounds().size.width,
                 );
@@ -1558,18 +1640,35 @@ mod tests {
             vec![NyaMenuItem::action("Category")],
         )];
 
+        // A 500px viewport fits both menus at the baseline, but not at 125%.
+        let large = crate::sizing::UiMetrics::default().with_ui_font_size(20);
+        assert_eq!(
+            submenu_direction_probe_width(&items, None, large, px(48.), px(500.)),
+            Some(px(542.))
+        );
+        assert_eq!(
+            submenu_direction_probe_width(&items, None, Default::default(), px(48.), px(500.)),
+            None
+        );
+
         // Matches the reported narrow-window geometry: the menu opens around
         // x=48 in a 381px content area, where two 220px menus cannot fit right.
         assert_eq!(
-            submenu_direction_probe_width(&items, None, px(48.), px(381.)),
+            submenu_direction_probe_width(&items, None, Default::default(), px(48.), px(381.)),
             Some(px(432.))
         );
         assert_eq!(
-            submenu_direction_probe_width(&items, None, px(48.), px(900.)),
+            submenu_direction_probe_width(&items, None, Default::default(), px(48.), px(900.)),
             None
         );
         assert_eq!(
-            submenu_direction_probe_width(&[NyaMenuItem::action("Open")], None, px(360.), px(381.)),
+            submenu_direction_probe_width(
+                &[NyaMenuItem::action("Open")],
+                None,
+                Default::default(),
+                px(360.),
+                px(381.)
+            ),
             None
         );
     }
@@ -1585,11 +1684,11 @@ mod tests {
                 })
                 .collect();
             assert_eq!(
-                submenu_direction_probe_width(&items, None, px(48.), px(381.)),
+                submenu_direction_probe_width(&items, None, Default::default(), px(48.), px(381.)),
                 Some(px(452.))
             );
             assert_eq!(
-                submenu_direction_probe_width(&items, None, px(48.), px(900.)),
+                submenu_direction_probe_width(&items, None, Default::default(), px(48.), px(900.)),
                 None
             );
         }
@@ -1608,11 +1707,23 @@ mod tests {
         ];
 
         assert_eq!(
-            submenu_direction_probe_width(&items, Some(px(160.)), px(48.), px(381.)),
+            submenu_direction_probe_width(
+                &items,
+                Some(px(160.)),
+                Default::default(),
+                px(48.),
+                px(381.)
+            ),
             None
         );
         assert_eq!(
-            submenu_direction_probe_width(&items, Some(px(160.)), px(48.), px(370.)),
+            submenu_direction_probe_width(
+                &items,
+                Some(px(160.)),
+                Default::default(),
+                px(48.),
+                px(370.)
+            ),
             Some(px(328.))
         );
         assert_eq!(
@@ -1745,5 +1856,19 @@ mod tests {
         cx.run_until_parked();
 
         assert!(current_triggered.get());
+    }
+
+    #[gpui::test]
+    fn menu_item_icon_has_no_vertical_offset(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let mut icon = NyaMenuItem::action("粘贴")
+                .icon("icons/paste.svg")
+                .shortcut("Ctrl+Shift+V")
+                .component_icon(cx)
+                .expect("menu icon");
+            assert_eq!(icon.style().position, None);
+            assert_eq!(icon.style().inset.top, None);
+        });
     }
 }

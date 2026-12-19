@@ -31,16 +31,16 @@ pub(crate) fn process_sort_button(
         .items_center()
         .when(numeric, |this| this.justify_end())
         .rounded_sm()
-        .text_size(px(10.))
+        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
         .font_weight(if active {
-            FontWeight(700.)
+            FontWeight::MEDIUM
         } else {
-            FontWeight(600.)
+            FontWeight::NORMAL
         })
         .text_color(if active {
             rgb(palette.text)
         } else {
-            rgb(palette.text_dimmed)
+            rgb(palette.text_muted)
         })
         .cursor_pointer()
         .hover(|this| {
@@ -201,7 +201,7 @@ where
         .id(SharedString::from(format!("process-name-{}", process.pid)))
         .min_w_0()
         .truncate()
-        .text_size(px(12.))
+        .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
         .font_weight(FontWeight(500.))
         .text_color(rgb(palette.text))
         .tooltip(move |window, cx| {
@@ -244,7 +244,7 @@ where
                     .when(mode == ProcessDisplayMode::Compact, |this| this.flex_col())
                     .justify_between()
                     .gap_1()
-                    .text_size(px(10.))
+                    .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                     .font_family(nyaterm_ui::presentation::gpui_code_font_family())
                     .text_color(rgb(palette.text_muted))
                     .child(format!("PID {}", process.pid))
@@ -380,7 +380,7 @@ fn process_menu_item(
         .px_3()
         .flex()
         .items_center()
-        .text_size(px(12.))
+        .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
         .text_color(rgb(palette.text))
         .cursor_pointer()
         .hover(|this| this.bg(rgb(palette.surface_elevated)))
@@ -417,7 +417,9 @@ pub(crate) fn process_column(width: Option<f32>, content: impl IntoElement) -> g
         .flex()
         .flex_col()
         .justify_center()
-        .when_some(width, |this, width| this.w(px(width)).flex_none())
+        .when_some(width, |this, width| {
+            this.w(gpui::rems(width / 16.)).min_w(px(width)).flex_none()
+        })
         .when(width.is_none(), |this| this.flex_1())
         .child(content)
 }

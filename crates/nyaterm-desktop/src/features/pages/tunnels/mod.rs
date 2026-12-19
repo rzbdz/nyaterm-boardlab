@@ -23,11 +23,11 @@ use tunnel::{network_tunnel_editor_content, tunnel_section, tunnel_sections};
 impl NyaTermApp {
     pub(in crate::features) fn tunnels_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.theme_palette();
-        let open_tunnels = self
+        let tunnel_snapshots = self
             .tunnel_state
-            .open_tunnels()
+            .tunnel_snapshots()
             .into_iter()
-            .map(|info| (info.id.clone(), info))
+            .map(|(info, status)| (info.id.clone(), (info, status)))
             .collect::<HashMap<_, _>>();
         let sections = tunnel_sections(
             self.tunnel_state.tunnels(),
@@ -60,8 +60,13 @@ impl NyaTermApp {
             ));
         } else {
             for section in sections {
-                tunnel_list =
-                    tunnel_list.child(tunnel_section(palette, section, &open_tunnels, self, cx));
+                tunnel_list = tunnel_list.child(tunnel_section(
+                    palette,
+                    section,
+                    &tunnel_snapshots,
+                    self,
+                    cx,
+                ));
             }
         }
 
@@ -136,7 +141,7 @@ impl NyaTermApp {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                         .font_weight(FontWeight(600.))
                                         .text_color(rgb(palette.text))
                                         .child(config_label),
@@ -280,7 +285,7 @@ fn network_create_button(
         .items_center()
         .gap_1()
         .rounded_md()
-        .text_size(px(12.))
+        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
         .text_color(rgb(palette.link))
         .when(enabled, |this| {
             this.cursor_pointer()
@@ -325,14 +330,14 @@ fn network_empty_state(
         )
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .font_weight(FontWeight(600.))
                 .text_color(rgb(palette.text))
                 .child(title),
         )
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .text_color(rgb(palette.text_dimmed))
                 .child(description),
         )

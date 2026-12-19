@@ -123,7 +123,7 @@ struct MaskToggleBindings;
 impl gpui::Global for MaskToggleBindings {}
 
 /// Keep all input presentations on the wrapper's authoritative mask state.
-fn configure_secret_input(
+fn configure_single_line_input(
     input: Input,
     owner: Entity<NyaInputState>,
     presentation: SecretInputPresentation,
@@ -136,7 +136,10 @@ fn configure_secret_input(
         masked,
         disabled,
     } = presentation;
-    let input = input.when_some(kind.content_type(), |input, kind| input.content_type(kind));
+    // Cover the padding outside the editor hitbox. Suffix controls override this cursor.
+    let input = input
+        .when(!disabled, |input| input.cursor_text())
+        .when_some(kind.content_type(), |input, kind| input.content_type(kind));
     if kind.initially_masked() || kind == NyaInputKind::OneTimeCode {
         let toggle = Rc::new(
             move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -282,32 +285,14 @@ impl ComponentState {
         }
     }
 
-    fn select_all_with_cursor_at_end(&self, cx: &mut App) {
-        let end = self.value(cx).len();
+    fn set_selected_range(&self, range: std::ops::Range<usize>, cx: &mut App) {
         match self {
-            Self::Input(state) => {
-                state.update(cx, |state, cx| state.set_selected_range(0..end, cx))
-            }
+            Self::Input(state) => state.update(cx, |state, cx| state.set_selected_range(range, cx)),
             Self::Textarea(state) => {
-                state.update(cx, |state, cx| state.set_selected_range(0..end, cx))
+                state.update(cx, |state, cx| state.set_selected_range(range, cx))
             }
             Self::Editor(state) => {
-                state.update(cx, |state, cx| state.set_selected_range(0..end, cx))
-            }
-        }
-    }
-
-    fn move_cursor_to_end(&self, cx: &mut App) {
-        let end = self.value(cx).len();
-        match self {
-            Self::Input(state) => {
-                state.update(cx, |state, cx| state.set_selected_range(end..end, cx))
-            }
-            Self::Textarea(state) => {
-                state.update(cx, |state, cx| state.set_selected_range(end..end, cx))
-            }
-            Self::Editor(state) => {
-                state.update(cx, |state, cx| state.set_selected_range(end..end, cx))
+                state.update(cx, |state, cx| state.set_selected_range(range, cx))
             }
         }
     }
@@ -665,13 +650,22 @@ impl NyaInputState {
     pub fn select_all_with_cursor_at_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.ensure_component(window, cx);
         state.focus(window, cx);
-        state.select_all_with_cursor_at_end(cx);
+        state.set_selected_range(0..state.value(cx).len(), cx);
+    }
+
+    /// Select a UTF-8 byte prefix, clamped to the current text.
+    pub fn select_prefix(&mut self, end: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.ensure_component(window, cx);
+        state.focus(window, cx);
+        let end = state.value(cx).floor_char_boundary(end);
+        state.set_selected_range(0..end, cx);
     }
 
     pub fn focus_with_cursor_at_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.ensure_component(window, cx);
         state.focus(window, cx);
-        state.move_cursor_to_end(cx);
+        let end = state.value(cx).len();
+        state.set_selected_range(end..end, cx);
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -939,7 +933,7 @@ impl Render for NyaInputState {
         }
         self.focused = self.focus.is_focused(window) || component_focus.is_focused(window);
         match state {
-            ComponentState::Input(state) => configure_secret_input(
+            ComponentState::Input(state) => configure_single_line_input(
                 Input::new(&state)
                     .bg(input_surface_color(cx))
                     .disabled(self.disabled)
@@ -973,7 +967,7 @@ impl Render for NyaInputState {
 #[derive(IntoElement)]
 pub struct NyaInput {
     state: Entity<NyaInputState>,
-    font_size: Option<gpui::Pixels>,
+    font_size: Option<gpui::AbsoluteLength>,
     on_mask_toggle: Option<MaskToggleHandler>,
     on_enter: Option<EnterHandler>,
 }
@@ -989,8 +983,8 @@ impl NyaInput {
     }
 
     /// Override the compact component size for fields that follow the UI font.
-    pub fn text_size(mut self, font_size: gpui::Pixels) -> Self {
-        self.font_size = Some(font_size);
+    pub fn text_size(mut self, font_size: impl Into<gpui::AbsoluteLength>) -> Self {
+        self.font_size = Some(font_size.into());
         self
     }
 
@@ -1062,13 +1056,14 @@ impl RenderOnce for NyaInput {
             prepare_input_component(&self.state, window, cx);
         let kind = self.state.read(cx).kind;
         let masked = self.state.read(cx).masked;
+        let font_size = self.font_size.map(|size| size.to_pixels(window.rem_size()));
         let focus_state = state.clone();
         let composition_state = state.clone();
         let input = match state {
-            ComponentState::Input(state) => configure_secret_input(
+            ComponentState::Input(state) => configure_single_line_input(
                 Input::new(&state)
                     .xsmall()
-                    .when_some(self.font_size, |this, font_size| {
+                    .when_some(font_size, |this, font_size| {
                         this.text_size(font_size)
                             .line_height(font_size * 1.5)
                             .h_full()
@@ -1096,7 +1091,7 @@ impl RenderOnce for NyaInput {
                 .readonly(readonly)
                 .h_full()
                 .text_xs()
-                .when_some(self.font_size, |this, font_size| this.text_size(font_size))
+                .when_some(font_size, |this, font_size| this.text_size(font_size))
                 .into_any_element(),
             ComponentState::Editor(state) => Editor::new(&state)
                 .appearance(false)
@@ -1105,7 +1100,7 @@ impl RenderOnce for NyaInput {
                 .readonly(readonly)
                 .h_full()
                 .text_xs()
-                .when_some(self.font_size, |this, font_size| this.text_size(font_size))
+                .when_some(font_size, |this, font_size| this.text_size(font_size))
                 .into_any_element(),
         };
         let container = protect_input_composition(
@@ -1519,7 +1514,7 @@ impl RenderOnce for NyaInputShell {
                             .child(Icon::new(IconName::Search).small()),
                     );
                 }
-                input = configure_secret_input(
+                input = configure_single_line_input(
                     input,
                     owner.clone(),
                     SecretInputPresentation {
@@ -1635,7 +1630,7 @@ impl RenderOnce for NyaInputShell {
                 } else {
                     height.unwrap_or(px(168.)).into()
                 })
-                .text_size(px(14.))
+                .text_size(crate::typography::UI_BODY_REMS)
                 .into_any_element(),
         };
 
@@ -1939,6 +1934,43 @@ mod tests {
 
     use super::{ComponentState, NyaInputShell, NyaInputState, component_placeholder};
 
+    #[gpui::test]
+    fn inline_input_resolves_its_own_line_height_after_zoom(cx: &mut TestAppContext) {
+        struct Inline(gpui::Entity<NyaInputState>);
+        impl Render for Inline {
+            fn render(
+                &mut self,
+                window: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let metrics = crate::sizing::UiMetrics::default()
+                    .with_ui_font_size(f32::from(window.rem_size()) as u16);
+                div().w(px(220.)).h(px(metrics.tree_input_height())).child(
+                    super::NyaInput::new(&self.0).text_size(crate::typography::UI_COMPACT_REMS),
+                )
+            }
+        }
+        cx.update(gpui_kit::init);
+        let (fixture, cx) =
+            cx.add_window_view(|_, cx| Inline(cx.new(|cx| NyaInputState::new(cx, "Group"))));
+        let field = fixture.read_with(cx, |view, _| view.0.clone());
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| field.focus_with_cursor_at_end(window, cx));
+            for size in [12., 14., 16., 18., 20., 24., 16.] {
+                window.set_rem_size(px(size));
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let Some(ComponentState::Input(input)) = field.read(cx).state.as_ref() else {
+                    panic!("expected an inline input");
+                };
+                let (_, line) = input.read(cx).cursor_layout().expect("caret layout");
+                let expected = crate::typography::UI_COMPACT_REMS.to_pixels(px(size)) * 1.5;
+                assert!((f32::from(line - expected)).abs() <= 1., "{size}: {line:?}");
+                assert!(line <= input.read(cx).input_bounds().size.height + px(1.));
+            }
+        });
+    }
+
     struct SecretInputFixture {
         field: gpui::Entity<NyaInputState>,
         presentation: u8,
@@ -1998,6 +2030,36 @@ mod tests {
             };
             div().w(px(320.)).h(px(36.)).child(input)
         }
+    }
+
+    #[gpui::test]
+    fn single_line_cursor_covers_padding_but_excludes_controls_and_disabled_fields(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let (fixture, cx) = cx.add_window_view(|_, cx| SecretInputFixture::new(0, cx));
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("secret-input").unwrap();
+        let button = cx.debug_bounds("nya-input-mask-toggle").unwrap();
+        let cursor = |cx: &mut VisualTestContext, position| {
+            cx.simulate_mouse_move(position, None, Default::default());
+            cx.run_until_parked();
+            cx.cx
+                .update(|app| app.debug_state()["windows"][0]["cursor_style"].clone())
+        };
+        let padding = point(bounds.left() + px(2.), bounds.center().y);
+        for position in [
+            point(bounds.left() + px(20.), bounds.center().y),
+            bounds.center(),
+            padding,
+        ] {
+            assert_eq!(cursor(cx, position), "IBeam", "{position:?}");
+        }
+        assert_ne!(cursor(cx, button.center()), "IBeam");
+        let field = fixture.read_with(cx, |fixture, _| fixture.field.clone());
+        field.update(cx, |field, cx| field.set_disabled(true, cx));
+        cx.run_until_parked();
+        assert_ne!(cursor(cx, padding), "IBeam");
     }
 
     #[gpui::test]

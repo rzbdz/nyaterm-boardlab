@@ -1,5 +1,6 @@
 use super::errors::format_rdp_error;
 use crate::features::NyaTermApp;
+use crate::features::shell::status::ShellStatus;
 use gpui::Bounds;
 use gpui::Context;
 use gpui::Modifiers;
@@ -258,8 +259,7 @@ impl NyaTermApp {
         }
         let result = if is_vnc {
             if !self.vnc_input_enabled(session_id) {
-                self.shell
-                    .set_status("VNC view-only mode does not accept input".to_string());
+                self.shell.set_operation(ShellStatus::ViewOnly);
                 return false;
             }
             self.remote_desktop
@@ -388,6 +388,12 @@ impl NyaTermApp {
         }
         if is_vnc && !self.vnc_input_enabled(session_id) {
             return false;
+        }
+        // macOS reports the Command key as the platform modifier, while an RDP
+        // guest expects Control in that role. The exchange is applied to the
+        // stored state as well, so a press and its release stay symmetric.
+        if self.rdp_swaps_control_and_command(session_id) {
+            modifiers = swap_control_and_platform(modifiers);
         }
         let Some(session) = self.remote_desktop.sessions.get_mut(session_id) else {
             return false;
@@ -720,6 +726,16 @@ impl NyaTermApp {
         })
     }
 
+    /// Whether this RDP session exchanges the Command and Control keys.
+    pub(in crate::features) fn rdp_swaps_control_and_command(&self, session_id: &str) -> bool {
+        self.session.metadata(session_id).is_some_and(|metadata| {
+            matches!(
+                &metadata.launch_config,
+                crate::models::SessionLaunchConfig::Rdp(config) if config.swaps_control_and_command()
+            )
+        })
+    }
+
     pub(in crate::features) fn request_remote_cursor_repaint(
         &mut self,
         session_id: &str,
@@ -944,6 +960,16 @@ pub(super) fn rdp_key_modifiers(
     {
         modifiers.shift = true;
     }
+    modifiers
+}
+
+/// Exchange the Control and platform modifiers.
+///
+/// macOS delivers the Command key as the platform modifier while an RDP guest
+/// reads Control in that role. Swapping the two flags turns a Command chord
+/// into a Control chord and sends the physical Control key as the Windows key.
+pub(super) fn swap_control_and_platform(mut modifiers: Modifiers) -> Modifiers {
+    std::mem::swap(&mut modifiers.control, &mut modifiers.platform);
     modifiers
 }
 

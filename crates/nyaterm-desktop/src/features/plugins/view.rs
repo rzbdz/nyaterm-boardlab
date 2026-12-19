@@ -621,7 +621,7 @@ fn empty_hint(icon_path: &'static str, text: String, palette: ThemePalette) -> D
         .child(
             div()
                 .text_xs()
-                .line_height(px(18.))
+                .line_height(gpui::rems(1.125))
                 .text_color(rgb(palette.text_muted))
                 .child(text),
         )
@@ -659,7 +659,7 @@ impl PluginPanel {
                 .border_color(rgb(palette.border))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.text_muted))
                         .child(t!("plugins.actionsSection")),
@@ -716,7 +716,7 @@ impl PluginPanel {
                         .gap_1()
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(palette.text_muted))
                                 .child(t!("plugins.permissionsSection")),
@@ -943,7 +943,7 @@ impl PluginPanel {
                         .child(
                             div()
                                 .flex_none()
-                                .text_size(px(11.))
+                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                 .text_color(rgb(palette.text_dimmed))
                                 .child(owner.clone()),
                         ),
@@ -954,7 +954,7 @@ impl PluginPanel {
                         view = view.child(
                             div()
                                 .text_xs()
-                                .line_height(px(18.))
+                                .line_height(gpui::rems(1.125))
                                 .text_color(rgb(palette.text))
                                 .child(text.clone()),
                         );
@@ -1183,7 +1183,7 @@ impl PluginPanel {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                 .text_color(rgb(palette.text_dimmed))
                                 .child(selected.id.clone()),
                         ),
@@ -1192,7 +1192,7 @@ impl PluginPanel {
                 form = form.child(
                     div()
                         .text_xs()
-                        .line_height(px(18.))
+                        .line_height(gpui::rems(1.125))
                         .text_color(rgb(palette.text_muted))
                         .child(selected.action.description.clone()),
                 );
@@ -1225,7 +1225,7 @@ impl PluginPanel {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(11.))
+                                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                     .text_color(rgb(palette.text_dimmed))
                                     .child(parameter_kind_label(parameter.kind)),
                             ),
@@ -1429,6 +1429,7 @@ mod tests {
     use crate::features::plugins::view::PluginPanel;
     use crate::features::test_support::app_with_visible_local_session;
     use crate::models::{ActivityBarZone, NavItem};
+    use futures::StreamExt as _;
     use futures::executor::block_on;
     use gpui::{AppContext, TestAppContext};
     use nyaterm_core::plugins::native::NativeComponentId;
@@ -1637,18 +1638,24 @@ mod tests {
             panel.select(contribution, cx);
             panel.invoke(cx);
         });
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            vcx.run_until_parked();
-            if vcx.read(|cx| !panel.read(cx).busy(cx)) {
-                break;
+        // The guest runs outside GPUI's virtual clock. Drive foreground
+        // tasks until the panel reports completion, with a real-time watchdog.
+        let mut notifications = vcx.notifications(&panel);
+        vcx.executor().allow_parking();
+        vcx.foreground_executor().block_test(async {
+            let completed = async {
+                while vcx.read(|cx| panel.read(cx).busy(cx)) {
+                    notifications.next().await.expect("plugin panel dropped");
+                }
+            };
+            let timeout = async_io::Timer::after(Duration::from_secs(30));
+            futures::pin_mut!(completed);
+            if let futures::future::Either::Right(_) =
+                futures::future::select(completed, timeout).await
+            {
+                panic!("manager invocation did not complete");
             }
-            assert!(
-                Instant::now() < deadline,
-                "manager invocation did not complete"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        });
         for _ in 0..3 {
             vcx.update(|window, cx| {
                 panel.update(cx, |_, cx| cx.notify());

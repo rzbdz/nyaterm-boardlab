@@ -768,9 +768,9 @@ impl NyaTermApp {
                 // that requires NLA would reject the negotiation (issue #1407).
                 let rdp_password_required = match &config {
                     SessionLaunchConfig::Rdp(config) => {
-                        config.backend == nyaterm_remote_desktop::RdpBackend::Builtin
-                            && config.password.is_none()
-                            && config.use_nla
+                        config.session.backend == nyaterm_remote_desktop::RdpBackend::Builtin
+                            && config.session.password.is_none()
+                            && config.session.use_nla
                             && !connection
                                 .auth
                                 .as_ref()
@@ -815,6 +815,7 @@ impl NyaTermApp {
                 self.register_session_for_start(
                     &session_id,
                     crate::models::SessionRuntimeMetadata {
+                        temporary_encoding: None,
                         confirmed_ssh_runtime_mode: None,
                         pending_ssh_startup_command: None,
                         ssh_config: None,

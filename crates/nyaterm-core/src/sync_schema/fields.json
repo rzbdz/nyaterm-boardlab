@@ -76,6 +76,7 @@
       "security": "local",
       "display": "local",
       "redirection": "local",
+      "swap_control_command": "local",
       "clipboard": "local",
       "reconnect": "local",
       "shared": "local",
@@ -328,7 +329,8 @@
     "fields": {
       "enabled": "portable:post_login",
       "command": "portable:post_login",
-      "delay_ms": "portable:post_login"
+      "delay_ms": "portable:post_login",
+      "interpret_escapes": "portable:post_login"
     }
   },
   "TelnetAutoLoginConfig": {
@@ -368,6 +370,8 @@
       "minimum_contrast_ratio": "conditional:preference",
       "ui_font_family": "local",
       "ui_font_size": "local",
+      "terminal_line_height_percent": "conditional:preference",
+      "terminal_letter_spacing_tenths": "conditional:preference",
       "terminal_font_weight": "conditional:preference",
       "terminal_font_weight_bold": "conditional:preference",
       "bold_default_foreground": "local",
@@ -395,6 +399,9 @@
       "serial_bridge": "local",
       "terminal_low_latency_mode": "local",
       "terminal_bell_enabled": "local",
+      "terminal_tab_bell_enabled": "local",
+      "terminal_tab_activity_enabled": "local",
+      "terminal_taskbar_flash_enabled": "local",
       "terminal_zebra_stripes_enabled": "local",
       "terminal_zebra_stripes_by_row": "local",
       "terminal_action_links_enabled": "local",
@@ -541,6 +548,7 @@
       "file_ai_actions": "split",
       "max_ai_file_size_bytes": "local",
       "agent_custom_instructions": "local",
+      "agent_auto_match_skills": "local",
       "max_agent_steps": "local",
       "agent_step_timeout_ms": "local",
       "terminal_output_lines": "local",

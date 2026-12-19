@@ -11,8 +11,8 @@ mod lightweight;
 use crate::file_browser::FileTransferEntryError;
 use crate::remote_file::copy_progress::CopyProgress;
 use crate::remote_file::{
-    RemoteTextDocument, RemoteTextMetadata, RemoteTextRevision, RemoteTextWriteResult,
-    metadata_is_stable,
+    RemoteCopyTarget, RemoteTextDocument, RemoteTextMetadata, RemoteTextRevision,
+    RemoteTextWriteResult, metadata_is_stable,
 };
 use crate::sftp_transfer_types::download_targets::{DownloadSource, FileStamp};
 use crate::sftp_transfer_types::{
@@ -797,7 +797,7 @@ impl SftpService {
         &self,
         source_path: &RemoteFilePath,
         destination: &Self,
-        destination_path: &RemoteFilePath,
+        target: &RemoteCopyTarget<RemoteFilePath>,
         control: SftpTransferControl,
         options: SftpTransferOptions,
         progress: CopyProgress,
@@ -806,7 +806,7 @@ impl SftpService {
             anyhow::bail!("SFTP is disabled for the destination SSH profile");
         }
         let source_path = source_path.clone();
-        let destination_path = destination_path.clone();
+        let target = target.clone();
         let source_config = self.config.clone();
         let source_factory = self.session_factory();
         let destination_config = destination.config.clone();
@@ -844,7 +844,10 @@ impl SftpService {
             let source_codec = SftpPathCodec::from_ssh_config(&source_config)?;
             let destination_codec = SftpPathCodec::from_ssh_config(&destination_config)?;
             let source_raw = remote_file_path_bytes(&source_codec, &source_path)?;
-            let destination_raw = remote_file_path_bytes(&destination_codec, &destination_path)?;
+            let destination_raw = RemoteCopyTarget {
+                path: remote_file_path_bytes(&destination_codec, &target.path)?,
+                overwrite: target.overwrite,
+            };
             let source_session = source_factory.open().await?;
             // Persistent destination tasks must run on its own executor, not the source's.
             let destination_open = SFTP_COMPATIBILITY_CACHE.scope(destination_cache, async move {
@@ -1740,6 +1743,14 @@ impl SftpService {
             let remote_path_bytes = remote_file_path_bytes(&codec, &remote_path)?;
             let session = factory.open().await?;
             let result = async {
+                let (remote_path_bytes, target_display) =
+                    match editor_save_link_target(&session.sftp, &remote_path_bytes).await? {
+                        Some(target) => {
+                            let display = codec.decode_path_lossy(&target);
+                            (target, display)
+                        }
+                        None => (remote_path_bytes, remote_path.display_path),
+                    };
                 let mut temporary_path = remote_path_bytes.clone();
                 temporary_path.extend_from_slice(
                     format!(".nyaterm-edit-{}", uuid::Uuid::new_v4().simple()).as_bytes(),
@@ -1818,11 +1829,9 @@ impl SftpService {
                         }
                     }
 
-                    let replacement_attrs = session
-                        .sftp
-                        .metadata_bytes(remote_path_bytes.clone())
-                        .await
-                        .map_err(|error| editor_save_error("check replacement target", error))?;
+                    // STAT would follow a link installed while the upload was in progress.
+                    let replacement_attrs =
+                        editor_replacement_attrs(&session.sftp, &remote_path_bytes).await?;
                     let replacement_metadata = RemoteTextMetadata {
                         size: replacement_attrs.size.unwrap_or(0),
                         modified_at: Some(u64::from(replacement_attrs.mtime.unwrap_or(0))),
@@ -1839,7 +1848,7 @@ impl SftpService {
                     // metadata check above narrow the race to this replacement operation.
                     let backup_suffix =
                         format!(".nyaterm-backup-{}", uuid::Uuid::new_v4().simple());
-                    let backup_path = format!("{}{backup_suffix}", remote_path.display_path);
+                    let backup_path = format!("{target_display}{backup_suffix}");
                     let mut backup_path_bytes = remote_path_bytes.clone();
                     backup_path_bytes.extend_from_slice(backup_suffix.as_bytes());
                     let used_backup = match session
@@ -2925,7 +2934,7 @@ async fn copy_remote_path_between_sftp(
     source: &SftpSession,
     source_path: Vec<u8>,
     destination: &SftpSession,
-    destination_path: Vec<u8>,
+    target: RemoteCopyTarget<Vec<u8>>,
     control: &SftpTransferControl,
     options: &SftpTransferOptions,
     progress: &CopyProgress,
@@ -2937,7 +2946,7 @@ async fn copy_remote_path_between_sftp(
             source,
             source_path,
             destination,
-            destination_path,
+            target,
             control,
             options,
             progress,
@@ -2945,6 +2954,10 @@ async fn copy_remote_path_between_sftp(
         .await;
     }
 
+    let RemoteCopyTarget {
+        path: destination_path,
+        overwrite,
+    } = target;
     ensure_sftp_directory_bytes(destination, destination_path.clone()).await?;
     let mut pending = vec![(source_path, destination_path)];
     let mut completed_directories = Vec::new();
@@ -2969,7 +2982,10 @@ async fn copy_remote_path_between_sftp(
                         source,
                         source_child,
                         destination,
-                        destination_child,
+                        RemoteCopyTarget {
+                            path: destination_child,
+                            overwrite,
+                        },
                         control,
                         options,
                         progress,
@@ -2996,13 +3012,23 @@ async fn copy_remote_path_between_sftp(
     Ok(total_bytes)
 }
 
-async fn ensure_sftp_directory_bytes(sftp: &SftpSession, path: Vec<u8>) -> anyhow::Result<()> {
-    if !sftp.try_exists_bytes(path.clone()).await? {
-        sftp.create_dir_bytes(path).await?;
-        return Ok(());
+// Inspect the entry itself so a merged directory cannot redirect writes through a link.
+async fn copy_target_type(
+    sftp: &SftpSession,
+    path: &[u8],
+) -> anyhow::Result<Option<russh_sftp::protocol::FileType>> {
+    match sftp.symlink_metadata_bytes(path.to_vec()).await {
+        Ok(attrs) => Ok(Some(attrs.file_type())),
+        Err(error) if delete::is_not_found(&error) => Ok(None),
+        Err(error) => Err(error.into()),
     }
-    if sftp.metadata_bytes(path).await?.file_type() != russh_sftp::protocol::FileType::Dir {
-        anyhow::bail!("remote copy destination exists and is not a directory");
+}
+
+async fn ensure_sftp_directory_bytes(sftp: &SftpSession, path: Vec<u8>) -> anyhow::Result<()> {
+    match copy_target_type(sftp, &path).await? {
+        None => sftp.create_dir_bytes(path).await?,
+        Some(russh_sftp::protocol::FileType::Dir) => (),
+        Some(_) => anyhow::bail!("remote copy destination exists and is not a directory"),
     }
     Ok(())
 }
@@ -3011,7 +3037,7 @@ async fn copy_remote_file_between_sftp(
     source: &SftpSession,
     source_path: Vec<u8>,
     destination: &SftpSession,
-    destination_path: Vec<u8>,
+    target: RemoteCopyTarget<Vec<u8>>,
     control: &SftpTransferControl,
     options: &SftpTransferOptions,
     progress: &CopyProgress,
@@ -3019,6 +3045,7 @@ async fn copy_remote_file_between_sftp(
     control.wait_if_paused().await?;
     let source_attrs = source.metadata_bytes(source_path.clone()).await?;
     let mut source_file = source.open_bytes(source_path).await?;
+    let destination_path = target.path;
     let mut temporary_path = destination_path.clone();
     temporary_path
         .extend_from_slice(format!(".nyaterm-copy-{}", uuid::Uuid::new_v4().simple()).as_bytes());
@@ -3057,9 +3084,23 @@ async fn copy_remote_file_between_sftp(
                 },
             )
             .await?;
-        destination
-            .rename_bytes(temporary_path.clone(), destination_path)
-            .await?;
+        control.wait_if_paused().await?;
+        // A merged directory may contain both new and existing children.
+        // Never move a directory or symlink aside as a file backup.
+        if target.overwrite
+            && let Some(kind) = copy_target_type(destination, &destination_path).await?
+        {
+            anyhow::ensure!(
+                kind.is_file(),
+                "remote copy destination is not a regular file"
+            );
+            control.check_cancelled()?;
+            replace_with_temporary(destination, &temporary_path, &destination_path).await?;
+        } else {
+            destination
+                .rename_bytes(temporary_path.clone(), destination_path)
+                .await?;
+        }
         progress.finish_item();
         Ok::<u64, anyhow::Error>(bytes)
     }
@@ -3186,6 +3227,49 @@ fn editor_save_error(
     let category = sftp_error_category(&error);
     tracing::error!(stage, category, "SFTP editor save failed");
     error.context(format!("Remote save failed during {stage} ({category})"))
+}
+
+/// Saving replaces the file by renaming a temporary copy over it. Renaming over
+/// a symbolic link would replace the link itself with a regular file, so the
+/// save goes to the file the link resolves to instead.
+async fn editor_save_link_target(
+    sftp: &SftpSession,
+    path: &[u8],
+) -> anyhow::Result<Option<Vec<u8>>> {
+    use russh_sftp::protocol::FileType;
+
+    let attrs = sftp
+        .symlink_metadata_bytes(path)
+        .await
+        .map_err(|error| editor_save_error("inspect save target", error))?;
+    match attrs.file_type() {
+        FileType::File => Ok(None),
+        FileType::Symlink => {
+            let target = sftp
+                .canonicalize_bytes(path)
+                .await
+                .map_err(|error| editor_save_error("resolve symbolic link", error))?;
+            // Some servers only normalize the pathname in REALPATH.
+            editor_replacement_attrs(sftp, &target).await?;
+            Ok(Some(target))
+        }
+        _ => anyhow::bail!("Remote save refused: cannot verify a regular file target"),
+    }
+}
+
+async fn editor_replacement_attrs(
+    sftp: &SftpSession,
+    path: &[u8],
+) -> anyhow::Result<russh_sftp::protocol::FileAttributes> {
+    let attrs = sftp
+        .symlink_metadata_bytes(path)
+        .await
+        .map_err(|error| editor_save_error("check replacement target", error))?;
+    anyhow::ensure!(
+        attrs.file_type().is_file(),
+        "Remote save refused: cannot verify a regular file target"
+    );
+    Ok(attrs)
 }
 
 fn posix_rename_unsupported(error: &russh_sftp::client::error::Error) -> bool {

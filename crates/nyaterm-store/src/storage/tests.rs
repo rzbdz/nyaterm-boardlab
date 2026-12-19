@@ -16,6 +16,34 @@ use nyaterm_core::{
 };
 
 #[test]
+fn terminal_scrollback_loads_legacy_limit_and_round_trips_large_and_unlimited_values() {
+    let root = TestTempDir::new("nyaterm-terminal-scrollback");
+    let store = ConnectionStore::open(root.path()).unwrap();
+    store
+        .save_settings_value(&serde_json::json!({
+            "terminal": {"scrollback_lines": 100_000, "future": true}
+        }))
+        .unwrap();
+    let mut settings = store.load_app_settings_summary().unwrap();
+    assert_eq!(settings.terminal_scrollback_limit(), 100_000);
+    for lines in [999_999, 0, 5000] {
+        settings.terminal_scrollback_lines = lines;
+        store.save_terminal_settings(&settings).unwrap();
+        let raw = store.load_settings_value().unwrap();
+        assert_eq!(raw["terminal"]["scrollback_lines"], lines);
+        assert_eq!(raw["terminal"]["future"], true);
+        settings = store.load_app_settings_summary().unwrap();
+        assert_eq!(settings.terminal_scrollback_lines, lines);
+        let expected = if lines == 0 {
+            nyaterm_core::models::settings::MAX_TERMINAL_SCROLLBACK_LINES
+        } else {
+            lines
+        };
+        assert_eq!(settings.terminal_scrollback_limit(), expected as usize);
+    }
+}
+
+#[test]
 fn system_theme_preferences_load_legacy_settings_and_round_trip_future_modes() {
     use nyaterm_core::themes::appearance::ThemeMode;
     let dir = unique_temp_dir("system-theme-compatibility");
@@ -1241,6 +1269,36 @@ fn sync_snapshot_preserves_local_secrets_history_device_settings_and_unknown_fie
 }
 
 #[test]
+fn prepared_import_rejects_non_files_oversize_cancelled_and_corrupt_sources() {
+    let dir = TestTempDir::new("nyaterm-import-read");
+    std::fs::create_dir_all(dir.path()).unwrap();
+    let path = dir.path().join("backup.nya");
+    let read = |path, cancelled| {
+        crate::PreparedPortableImport::read(path, "fixture".to_string().into(), || cancelled)
+    };
+    assert!(matches!(
+        read(dir.path().to_path_buf(), false),
+        Err(StorageError::ConfigBackupNotFile { .. })
+    ));
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(66 * 1024 * 1024).unwrap();
+    assert!(matches!(
+        read(path.clone(), false),
+        Err(StorageError::InvalidData(_))
+    ));
+    drop(file);
+    std::fs::write(&path, b"not a backup").unwrap();
+    assert!(matches!(
+        read(path.clone(), true),
+        Err(StorageError::ConfigBackupRead(_))
+    ));
+    assert!(matches!(
+        read(path, false),
+        Err(StorageError::PortableSnapshot(_))
+    ));
+}
+
+#[test]
 fn encrypted_portable_snapshot_requires_master_password() {
     let source_dir = unique_temp_dir("portable-encrypted-source");
     let target_dir = unique_temp_dir("portable-encrypted-target");
@@ -1363,8 +1421,17 @@ fn encrypted_portable_snapshot_requires_master_password() {
     assert_eq!(preserved.connections[0].name, "Keep");
 
     let target_store = ConnectionStore::open(&target_dir).expect("open target store");
+    let prepared = crate::PreparedPortableImport::read(
+        snapshot_path.clone(),
+        "secret".to_owned().into(),
+        || false,
+    )
+    .expect("prepare encrypted snapshot");
+    target_store
+        .export_encrypted_portable_snapshot_from_open_store(&snapshot_path, "other", "1", "secret")
+        .expect("replace source with a different valid snapshot");
     let import = target_store
-        .import_encrypted_portable_snapshot_into_open_store(&snapshot_path, "secret")
+        .apply_prepared_portable_import(&prepared)
         .expect("import encrypted snapshot into open store");
     let imported = target_store.load_sessions().expect("load imported");
     assert_eq!(imported.connections[0].name, "Encrypted Snapshot");
@@ -3202,6 +3269,31 @@ fn corrupt_remote_file_backend_cache_is_not_overwritten() {
             .is_err()
     );
 
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn terminal_spacing_preserves_legacy_layout_and_round_trips_signed_values() {
+    let dir = unique_temp_dir("terminal-spacing");
+    let store = ConnectionStore::open(&dir).unwrap();
+    store
+        .save_settings_value(&serde_json::json!({
+            "appearance": {"font_size":14, "future_option":42}
+        }))
+        .unwrap();
+    let mut summary = store.load_app_settings_summary().unwrap();
+    assert_eq!(summary.terminal_line_height_percent, 100);
+    assert_eq!(summary.terminal_letter_spacing_tenths, 0);
+    summary.terminal_line_height_percent = 120;
+    summary.terminal_letter_spacing_tenths = -5;
+    store.save_appearance_settings(&summary).unwrap();
+    let loaded = store.load_app_settings_summary().unwrap();
+    assert_eq!(loaded.terminal_line_height_percent, 120);
+    assert_eq!(loaded.terminal_letter_spacing_tenths, -5);
+    let raw = store.load_settings_value().unwrap();
+    assert_eq!(raw["appearance"]["future_option"], 42);
+    assert_eq!(raw["appearance"]["line_height_percent"], 120);
+    assert_eq!(raw["appearance"]["letter_spacing_tenths"], -5);
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -8813,6 +8905,39 @@ fn deleting_migrated_shared_icon_clears_legacy_references_without_recreating_it(
 }
 
 #[test]
+fn keyword_engine_round_trips_and_preserves_legacy_and_future_settings() {
+    use nyaterm_core::regex_engine::RegexEnginePolicy;
+    let dir = unique_temp_dir("keyword-engine");
+    let store = ConnectionStore::open(&dir).unwrap();
+    let key = "keyword_highlights_engine_policy";
+    for terminal in [
+        serde_json::json!({}),
+        serde_json::json!({(key): "future_engine"}),
+    ] {
+        store
+            .save_settings_value(&serde_json::json!({"terminal": terminal}))
+            .unwrap();
+        let mut config = store.load_keyword_highlights().unwrap();
+        assert_eq!(config.engine_policy, RegexEnginePolicy::Auto);
+        config.enabled = true;
+        store.save_keyword_highlights(&config).unwrap();
+        let saved = store.load_settings_value().unwrap();
+        assert_eq!(saved["terminal"].get(key), terminal.get(key));
+    }
+    let mut config = store.load_keyword_highlights().unwrap();
+    for policy in [RegexEnginePolicy::LinearOnly, RegexEnginePolicy::Auto] {
+        config.engine_policy = policy;
+        store.save_keyword_highlights(&config).unwrap();
+        assert_eq!(
+            store.load_keyword_highlights().unwrap().engine_policy,
+            policy
+        );
+    }
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn editing_keywords_preserves_both_values_of_the_retired_soft_wrap_setting() {
     let dir = unique_temp_dir("keyword-wrap-compatibility");
     let store = ConnectionStore::open(&dir).expect("store");
@@ -10135,6 +10260,29 @@ fn networktools_settings_round_trip_preserves_unknown_subtree_keys() {
 }
 
 #[test]
+fn networktools_separate_service_saves_merge_stale_drafts_and_keep_unknown_fields() {
+    let dir = unique_temp_dir("networktools-interleaved");
+    let store = ConnectionStore::open(&dir).unwrap();
+    let mut raw = store.load_settings_value().unwrap();
+    raw["networktools"] = serde_json::json!({"ftp":{"future":true},"http":{"future":42}});
+    store.save_settings_value(&raw).unwrap();
+    let mut drafts = store.load_networktools_settings().unwrap();
+    drafts.ftp.port = 2121;
+    drafts.http.port = 8081;
+    store
+        .update_networktools_settings(|settings| settings.ftp = drafts.ftp)
+        .unwrap();
+    store
+        .update_networktools_settings(|settings| settings.http = drafts.http)
+        .unwrap();
+    let saved = store.load_settings_value().unwrap();
+    assert_eq!(saved["networktools"]["ftp"]["port"], 2121);
+    assert_eq!(saved["networktools"]["http"]["port"], 8081);
+    assert_eq!(saved["networktools"]["ftp"]["future"], true);
+    assert_eq!(saved["networktools"]["http"]["future"], 42);
+}
+
+#[test]
 fn networktools_settings_default_when_absent() {
     let dir = unique_temp_dir("networktools-settings-default");
     let store = ConnectionStore::open(&dir).unwrap();
@@ -10169,6 +10317,9 @@ fn unsupported_networktools_documents_are_not_replaced_when_saving_defaults() {
     for unsupported in [
         serde_json::json!(["future format"]),
         serde_json::json!({"tftp": ["future format"], "future_service": 8}),
+        serde_json::json!({"ftp": ["future format"]}),
+        serde_json::json!({"http": "unsupported"}),
+        serde_json::json!({"ftp": {"port": "unsupported"}}),
     ] {
         let mut raw = store.load_settings_value().unwrap();
         raw["networktools"] = unsupported;
@@ -10408,6 +10559,7 @@ fn mosh_connections_preserve_extensions_credentials_and_native_backup_compatibil
     let source = ConnectionStore::open(&source_dir).unwrap();
     let connection: SavedConnection = serde_json::from_value(serde_json::json!({
         "id":"mosh", "name":"Mosh", "type":"mosh", "host":"example.test", "username":"test",
+        "post_login":{"enabled":true,"command":"a\\p","delay_ms":500,"interpret_escapes":true},
         "mosh":{"udp_port_start":60100,"udp_port_end":60105,"future_option":42},
         "auth":{"mode":"password","password":"fixture-password"}, "future_field":true
     }))
@@ -10430,6 +10582,7 @@ fn mosh_connections_preserve_extensions_credentials_and_native_backup_compatibil
     let assert_mosh = |store: &ConnectionStore| {
         let restored = store.get_connection("mosh").unwrap().unwrap();
         let value = serde_json::to_value(&restored).unwrap();
+        assert_eq!(value["post_login"]["interpret_escapes"], true);
         assert_eq!(value["mosh"]["future_option"], 42);
         assert_eq!(value["future_field"], true);
         assert_eq!(value["mosh"]["udp_port_start"], 60100);
@@ -10829,6 +10982,29 @@ fn action_layouts_roundtrip_preserves_legacy_defaults_and_future_preferences() {
     assert!(store.load_app_settings_summary().is_err());
     assert!(store.save_general_settings(&summary).is_err());
     assert_eq!(store.load_settings_value().unwrap(), raw);
+    drop(store);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn legacy_post_login_commands_keep_literal_backslashes_without_a_new_field() {
+    let dir = unique_temp_dir("legacy-post-login");
+    let store = ConnectionStore::open(&dir).unwrap();
+    let original = serde_json::json!({"enabled":true,"command":r"C:\temp\new","delay_ms":500});
+    let connection: SavedConnection = serde_json::from_value(serde_json::json!({
+        "id":"legacy", "name":"Legacy", "type":"ssh", "host":"example.test", "username":"test",
+        "post_login": original
+    }))
+    .unwrap();
+    store.save_connection(&connection).unwrap();
+    let loaded = store
+        .get_connection("legacy")
+        .unwrap()
+        .unwrap()
+        .post_login
+        .unwrap();
+    assert!(!loaded.interpret_escapes);
+    assert_eq!(serde_json::to_value(loaded).unwrap(), original);
     drop(store);
     std::fs::remove_dir_all(dir).ok();
 }

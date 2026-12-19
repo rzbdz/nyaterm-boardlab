@@ -60,7 +60,7 @@ impl SettingsPanel {
                                 palette,
                                 self.content_width,
                                 t!("settings.scrollbackLines"),
-                                None,
+                                Some(SharedString::from(t!("settings.scrollbackLinesDesc"))),
                                 self.existing_number_input_box(
                                     "settings.number.terminal-scrollback-lines",
                                 ),
@@ -85,6 +85,65 @@ impl SettingsPanel {
                             .into_any_element(),
                             cx,
                         ))
+                        .child(settings_search_item(
+                            "settings.terminalTabBell",
+                            settings_preference_toggle_row(
+                                palette,
+                                self.content_width,
+                                t!("settings.terminalTabBell"),
+                                Some(SharedString::from(t!("settings.terminalTabBellDesc"))),
+                                settings_switch(
+                                    palette,
+                                    "terminal-tab-bell",
+                                    self.settings.summary().terminal_tab_bell_enabled,
+                                    cx.listener(|this, _, _, cx| this.toggle_terminal_tab_bell(cx)),
+                                ),
+                            )
+                            .into_any_element(),
+                            cx,
+                        ))
+                        .child(settings_search_item(
+                            "settings.terminalTabActivity",
+                            settings_preference_toggle_row(
+                                palette,
+                                self.content_width,
+                                t!("settings.terminalTabActivity"),
+                                Some(SharedString::from(t!("settings.terminalTabActivityDesc"))),
+                                settings_switch(
+                                    palette,
+                                    "terminal-tab-activity",
+                                    self.settings.summary().terminal_tab_activity_enabled,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.toggle_terminal_tab_activity(cx)
+                                    }),
+                                ),
+                            )
+                            .into_any_element(),
+                            cx,
+                        ))
+                        .when(cfg!(windows), |this| {
+                            this.child(settings_search_item(
+                                "settings.terminalTaskbarFlash",
+                                settings_preference_toggle_row(
+                                    palette,
+                                    self.content_width,
+                                    t!("settings.terminalTaskbarFlash"),
+                                    Some(SharedString::from(t!(
+                                        "settings.terminalTaskbarFlashDesc"
+                                    ))),
+                                    settings_switch(
+                                        palette,
+                                        "terminal-taskbar-flash",
+                                        self.settings.summary().terminal_taskbar_flash_enabled,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.toggle_terminal_taskbar_flash(cx)
+                                        }),
+                                    ),
+                                )
+                                .into_any_element(),
+                                cx,
+                            ))
+                        })
                         .child(settings_search_item(
                             "settings.keepAliveMode",
                             settings_preference_row(
@@ -488,7 +547,7 @@ impl SettingsPanel {
                             ))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
                                     .font_weight(FontWeight(500.))
                                     .text_color(rgb(palette.text))
                                     .child(t!("settings.actionLinksMatchers")),
@@ -638,7 +697,7 @@ fn terminal_settings_field_meta(
                 .flex()
                 .items_center()
                 .gap_1()
-                .text_size(px(13.))
+                .text_size(nyaterm_ui::typography::UI_COMPACT_REMS)
                 .font_weight(FontWeight(500.))
                 .text_color(rgb(palette.text))
                 .child(label)
@@ -653,7 +712,7 @@ fn terminal_settings_field_meta(
         .child(
             div()
                 .mt_1()
-                .text_size(px(11.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .text_color(rgb(palette.text_dimmed))
                 .child(desc),
         )

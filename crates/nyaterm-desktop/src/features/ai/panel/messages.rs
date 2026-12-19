@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, IntoElement, div, prelude::*, rgb};
 use nyaterm_ai_gpui::messages::{ActivityThoughtPart, activity_thought_parts, show_activity_step};
 use nyaterm_ai_gpui::tool_call::{
     ToolCallHeader, command_surface, output_disclosure, tool_call_header,
@@ -232,6 +232,43 @@ impl AiPanel {
                 thought,
                 answer,
                 details,
+                footer_action: (!is_user
+                    && !activity
+                    && !streaming
+                    && !snapshot.running
+                    && snapshot.agent_kind == nyaterm_core::AiAgentKind::Nyaterm)
+                    .then(|| {
+                        let answer = message.id.clone();
+                        nyaterm_ui::NyaDropdownMenu::new(format!("extract-{answer}"))
+                            .icon("icons/menu/book.svg")
+                            .tooltip(t!("skills.library"))
+                            .items(
+                                [false, true]
+                                    .into_iter()
+                                    .map(|note| {
+                                        let answer = answer.clone();
+                                        nyaterm_ui::NyaMenuItem::action(t!(if note {
+                                            "skills.summarize"
+                                        } else {
+                                            "skills.generate"
+                                        }))
+                                        .on_click(
+                                            cx.listener(move |panel, _, window, cx| {
+                                                panel.with_app(cx, |app, cx| {
+                                                    app.open_extraction(
+                                                        Some(&answer),
+                                                        note,
+                                                        window,
+                                                        cx,
+                                                    )
+                                                });
+                                            }),
+                                        )
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )
+                            .into_any_element()
+                    }),
                 copy_text: (show_answer && !activity).then(|| display.to_string()),
                 timestamp: format_ai_message_time(&message.created_at),
             },
@@ -309,8 +346,8 @@ impl AiPanel {
             .flex()
             .flex_col()
             .gap_2()
-            .text_size(px(12.))
-            .line_height(px(18.))
+            .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
+            .line_height(gpui::rems(1.125))
             .child(tool_call_header(ToolCallHeader {
                 id: format!("ai-step-header-{index}"),
                 title: if step.command.is_some() {
@@ -379,7 +416,7 @@ impl AiPanel {
         if step.exit_code.is_some_and(|code| code != 0) {
             card = card.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.danger))
                     .child(self.selectable_text(owner.clone(), "exit-code", false, cx)),
             );

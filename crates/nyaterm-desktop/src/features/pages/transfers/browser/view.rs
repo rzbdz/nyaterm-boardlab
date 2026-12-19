@@ -2,10 +2,10 @@ use super::super::browser_filter::{TransferBrowserFooterStats, transfer_browser_
 use super::super::entry_row::format_browser_file_size;
 use super::super::panel::TransferPanel;
 use super::super::{
-    FILE_BROWSER_HEADER_HEIGHT_PX, TransferBrowserAvailability,
-    TransferBrowserEntryRowPresentation, TransferBrowserSortHeaderState,
-    normalized_transfer_browser_path, sort_header_cell, transfer_browser_entry_row,
-    transfer_browser_parent_entry_row, transfer_browser_path_is_root, transfer_browser_table_width,
+    TransferBrowserAvailability, TransferBrowserEntryRowPresentation,
+    TransferBrowserSortHeaderState, normalized_transfer_browser_path, sort_header_cell,
+    transfer_browser_entry_row, transfer_browser_parent_entry_row, transfer_browser_path_is_root,
+    transfer_browser_table_width,
 };
 use super::helpers::{compact_transfer_footer_button, compact_transfer_footer_button_active};
 use gpui::{
@@ -13,6 +13,7 @@ use gpui::{
     MouseDownEvent, SharedString, div, prelude::*, px, rgb, rgba, svg, uniform_list,
 };
 use nyaterm_core::truncate_preview;
+use nyaterm_file_browser_gpui::transfer_view::actions::{BrowserPath, middle_click_path};
 use nyaterm_files::file_browser::listing::FileBrowserSortColumn;
 use nyaterm_ui::{NyaContextMenu, NyaHorizontalScrollbar, NyaSearchInput, NyaUniformListScrollbar};
 use rust_i18n::t;
@@ -25,7 +26,7 @@ const FILE_BROWSER_SCROLLBAR_SIZE_PX: f32 = 16.;
 /// during the draw, so an app read there is recorded exactly like one in `render`.
 pub(in crate::features::pages::transfers) fn transfer_browser_view(
     panel: &TransferPanel,
-    _window: &mut gpui::Window,
+    window: &mut gpui::Window,
     cx: &mut Context<TransferPanel>,
 ) -> impl IntoElement {
     {
@@ -78,14 +79,14 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                         .child(
                             div()
                                 .mt_1()
-                                .text_size(px(12.))
+                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                 .text_color(rgb(palette.text_muted))
                                 .child(title),
                         )
                         .when_some(description, |this, description| {
                             this.child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                     .text_color(rgb(palette.text_dimmed))
                                     .child(description),
                             )
@@ -101,10 +102,24 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
             .map(|path| truncate_preview(path, 56))
             .unwrap_or_else(|| "none".to_string());
         let visible_entries = browser.visible_entries.clone();
-        let column_widths = browser.column_widths;
+        let column_widths =
+            browser
+                .column_widths
+                .fitted(window, &browser.manual_columns, |column| {
+                    let key = match column {
+                        FileBrowserSortColumn::Name => "fileExplorer.name",
+                        FileBrowserSortColumn::Modified => "fileExplorer.mtime",
+                        FileBrowserSortColumn::Size => "fileExplorer.size",
+                        FileBrowserSortColumn::Permissions => "fileExplorer.permissions",
+                        FileBrowserSortColumn::Owner => "fileExplorer.owner",
+                        FileBrowserSortColumn::Group => "fileExplorer.group",
+                    };
+                    t!(key).to_uppercase()
+                });
         let table_width = transfer_browser_table_width(column_widths);
         let resizing_column = browser.column_resize.map(|state| state.column);
         let sort_header_state = TransferBrowserSortHeaderState {
+            header_height: chrome.metrics.table_header_height(),
             header_bg: section_header,
             active_column: browser.sort_column,
             direction: browser.sort_direction,
@@ -171,7 +186,7 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                     .items_center()
                     .justify_center()
                     .rounded_sm()
-                    .text_size(px(12.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.text_muted))
                     .cursor_pointer()
                     .hover(move |this| {
@@ -233,7 +248,7 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                         .justify_center()
                         .px_4()
                         .py_8()
-                        .text_size(px(12.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .text_color(rgb(palette.text_dimmed))
                         .child(t!("fileExplorer.loading")),
                 )
@@ -265,12 +280,12 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                             .gap_1()
                             .child(if let Some(error) = browser.error.as_deref() {
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                     .text_color(rgb(palette.danger))
                                     .child(truncate_preview(error, 120))
                             } else {
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                     .text_color(rgb(palette.text_muted))
                                     .child(t!("fileExplorer.emptyDirectory"))
                             }),
@@ -288,7 +303,7 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                         .justify_center()
                         .px_4()
                         .py_8()
-                        .text_size(px(11.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .text_color(rgb(palette.text_dimmed))
                         .child(t!("fileExplorer.noSearchResults")),
                 )
@@ -443,11 +458,7 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                     .min_h_0()
                     .min_w_0()
                     .overflow_hidden()
-                    .capture_any_mouse_down(cx.listener(|panel, event: &MouseDownEvent, _, cx| panel.with_app(cx, |this, cx| {
-                        if event.button == MouseButton::Right {
-                            this.begin_transfer_browser_context_menu(cx);
-                        }
-                    })))
+                    .capture_any_mouse_down(panel.capture_browser_mouse_down(cx))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|panel, _: &MouseDownEvent, window, cx| panel.with_app(cx, |this, cx| {
@@ -524,7 +535,11 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                                                 cx,
                                             )),
                                     )
-                                    .child(div().relative().flex_1().min_h_0().child(rows)),
+                                    .child(
+                                        div().relative().flex_1().min_h_0()
+                                            .on_mouse_down(MouseButton::Middle, middle_click_path(Some(BrowserPath::Current), cx))
+                                            .child(rows),
+                                    ),
                             ),
                     )
                     .when(show_list_scrollbar, |this| {
@@ -535,7 +550,7 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                             // `Scrollbar::vertical` still lays its track at the right edge.
                             div()
                                 .absolute()
-                                .top(px(FILE_BROWSER_HEADER_HEIGHT_PX))
+                                .top(px(sort_header_state.header_height))
                                 .bottom_0()
                                 .left_0()
                                 .right_0()
@@ -592,7 +607,7 @@ pub(in crate::features::pages::transfers) fn transfer_browser_view(
                             .flex()
                             .items_center()
                             .gap_3()
-                            .text_size(px(11.))
+                            .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                             .text_color(rgb(palette.text_muted))
                             .when(browser.loading, |this| this.child(format!("{} · {}", t!("fileExplorer.loading"), browser.all_entries.len())))
                             .when_some(browser.error.as_ref(), |this, error| this.child(truncate_preview(error, 120)))

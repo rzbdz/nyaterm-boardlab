@@ -7,6 +7,7 @@
 use super::NyaTermApp;
 use super::ai::AiFullAccessSetting;
 use crate::features::shell::TabMouseActionTarget;
+use crate::models::terminal::keyword_highlights::KEYWORD_REGEX_ENGINE_SELECT_ID;
 use crate::models::{ConnectionEditorSelect, HeaderStatusMode};
 use crate::send_command::{SendCommandLineEnding, SendCommandMode};
 use crate::temporary_ssh_link::TemporaryLinkProtocol;
@@ -14,6 +15,7 @@ use gpui::{
     App, AppContext, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, Subscription, Window, div, px,
 };
+use nyaterm_core::regex_engine::RegexEnginePolicy;
 use nyaterm_core::{
     AiAgentKind, AiPermissionMode, CodexThreadMode, ExistingFileBehavior, ExternalMcpSessionScope,
     McpTerminalDisplayMode, RecordingMode, RecordingRotationPolicy, RiskLevel,
@@ -255,8 +257,16 @@ impl NyaTermApp {
             return;
         }
 
-        if id.starts_with("networktools.") && id.ends_with(".bind") {
-            self.networktools.tftp_draft_mut().bind_address = value.to_string();
+        // The bind-address selector belongs to whichever network tool window
+        // opened it, so the service is taken from the id's namespace.
+        if id.ends_with(".bind")
+            && let Some(rest) = id.strip_prefix("networktools.")
+            && let Some(kind) = nyaterm_transport::networktools::NetworkToolKind::ALL
+                .into_iter()
+                .find(|kind| rest.split('.').next() == Some(kind.log_name()))
+        {
+            self.networktools
+                .set_draft_bind_address(kind, value.to_string());
             cx.notify();
             return;
         }
@@ -284,6 +294,15 @@ impl NyaTermApp {
         if id == "security-otp-algorithm" {
             self.security.set_otp_algorithm(value);
             cx.notify();
+            return;
+        }
+
+        if id == KEYWORD_REGEX_ENGINE_SELECT_ID {
+            let policy = match value {
+                "linear_only" => RegexEnginePolicy::LinearOnly,
+                _ => RegexEnginePolicy::Auto,
+            };
+            self.set_keyword_engine_policy(policy, cx);
             return;
         }
 
@@ -361,6 +380,7 @@ impl NyaTermApp {
             return;
         }
         match id {
+            "remote.stats.disk" => self.select_stats_disk(value, cx),
             "remote.stats.network" => self.select_stats_network_interface(value, cx),
             "workspace-layout-titlebar"
             | "workspace-layout-activity"
@@ -541,6 +561,7 @@ impl NyaTermApp {
                 let protocol = match value {
                     "telnet" => TemporaryLinkProtocol::Telnet,
                     "serial" => TemporaryLinkProtocol::Serial,
+                    "adb" => TemporaryLinkProtocol::Adb,
                     "et" => TemporaryLinkProtocol::Et,
                     "mosh" => TemporaryLinkProtocol::Mosh,
                     _ => TemporaryLinkProtocol::Ssh,
@@ -549,6 +570,10 @@ impl NyaTermApp {
             }
             "temporary-link-serial-port" => {
                 self.apply_temporary_serial_port_name(value.to_string(), cx);
+            }
+            "temporary-link-adb-device" => {
+                self.forget_text_inputs("temporary-ssh.link");
+                self.apply_temporary_ssh_link(value.to_string(), cx);
             }
             "serial-prompt.port" => {
                 self.select_serial_prompt_port(value.to_string(), cx);

@@ -22,8 +22,11 @@ pub(in crate::features) enum ConnectionEditorToggle {
     TelnetAutoLoginEnabled,
     TelnetAutoLoginSendWakeEnter,
     PostLogin,
+    PostLoginInterpretEscapes,
     RdpUseNla,
     RdpAdministrativeSession,
+    /// Exchange the physical Command and Control keys on macOS.
+    RdpSwapControlCommand,
     RdpRedirectDrives,
     RdpRedirectDriveLetter(char),
     RdpCustomDriveToggled,

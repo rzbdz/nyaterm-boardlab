@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use nyaterm_core::models::networktools::NetworkToolsSettings;
+use nyaterm_core::regex_engine::RegexEnginePolicy;
 use nyaterm_core::{
     AiSettings, AssetMetadata, ConnectionType, CredentialCrypto, CredentialCryptoError, Group,
     KeywordHighlightConfig, KeywordHighlightImportResult, KeywordHighlightRule,
@@ -40,6 +41,7 @@ pub mod maintenance;
 mod notes;
 mod notes_editor;
 mod portable;
+pub use portable::PreparedPortableImport;
 mod remote_file_backend;
 mod session_import;
 mod terminal_macros;
@@ -56,7 +58,8 @@ use self::config_backup::{
     validate_config_backup_source, write_portable_snapshot_file,
 };
 use self::keyword_highlights::{
-    merge_keyword_highlight_rules, normalize_keyword_highlight_rule, parse_keyword_highlight_import,
+    keyword_highlight_import_error, merge_keyword_highlight_rules,
+    normalize_keyword_highlight_rule, parse_keyword_highlight_import,
 };
 use self::known_hosts::replace_known_hosts_text_in_txn;
 pub use self::known_hosts::{
@@ -198,6 +201,8 @@ pub enum StorageError {
     ConfigBackupMissing { path: PathBuf },
     #[error("configuration backup path is not a file: {path}")]
     ConfigBackupNotFile { path: PathBuf },
+    #[error("failed to read configuration backup: {0}")]
+    ConfigBackupRead(std::io::Error),
     #[error("configuration backup source and destination are the same path: {path}")]
     ConfigBackupSamePath { path: PathBuf },
     #[error("failed to copy configuration database from {from} to {to}: {source}")]
@@ -265,6 +270,21 @@ struct PreparedConnectionForStorage(SavedConnection);
 impl ConnectionStore {
     pub fn open(config_dir: impl AsRef<Path>) -> Result<Self, StorageError> {
         Self::open_with_portable_key_path(config_dir, None)
+    }
+
+    /// Opens an ephemeral in-memory redb database without creating files on disk.
+    ///
+    /// Retains the nominal `config_dir/nyaterm.redb` path for diagnostics and
+    /// optional sidecar operations while keeping table reads and writes in RAM.
+    pub fn open_in_memory(config_dir: impl AsRef<Path>) -> Result<Self, StorageError> {
+        let db_path = config_dir.as_ref().join(DATABASE_FILE);
+        let db = Database::builder()
+            .create_with_backend(redb::backends::InMemoryBackend::new())
+            .map_err(|source| StorageError::Open {
+                path: db_path.clone(),
+                source,
+            })?;
+        Self::from_database(db, db_path, None)
     }
 
     pub fn open_with_portable_key_path(
@@ -1193,22 +1213,45 @@ impl ConnectionStore {
         &self,
         next: NetworkToolsSettings,
     ) -> Result<NetworkToolsSettings, StorageError> {
-        next.validate()
-            .map_err(|error| StorageError::InvalidData(error.to_string()))?;
-        let mut value = self.load_settings_value()?;
+        self.update_networktools_settings(|settings| *settings = next)
+    }
+
+    /// Read and merge inside one write transaction. Each configuration window
+    /// supplies only its own change, even when several saves are in flight.
+    pub fn update_networktools_settings(
+        &self,
+        update: impl FnOnce(&mut NetworkToolsSettings),
+    ) -> Result<NetworkToolsSettings, StorageError> {
+        let txn = self.db.begin_write()?;
+        let mut value = {
+            let table = txn.open_table(SETTINGS_TABLE)?;
+            match table.get(SETTINGS_DEFAULT)? {
+                Some(raw) => deserialize_json(raw.value())?,
+                None => default_settings_value(),
+            }
+        };
         let object = value.as_object_mut().ok_or_else(|| {
             StorageError::InvalidData("settings document must be an object".into())
         })?;
         let subtree = object
             .entry(SETTINGS_NETWORKTOOLS_FIELD)
             .or_insert_with(|| serde_json::json!({}));
-        if !subtree.is_object() || subtree.get("tftp").is_some_and(|tftp| !tftp.is_object()) {
+        if !subtree.is_object()
+            || ["tftp", "ftp", "http"]
+                .iter()
+                .any(|key| subtree.get(*key).is_some_and(|v| !v.is_object()))
+        {
             return Err(StorageError::InvalidData(
                 "unsupported networktools settings format".into(),
             ));
         }
+        let mut next = serde_json::from_value::<NetworkToolsSettings>(subtree.clone())?;
+        update(&mut next);
+        next.validate()
+            .map_err(|error| StorageError::InvalidData(error.to_string()))?;
         merge_json_objects(subtree, serde_json::to_value(&next)?);
-        self.save_settings_value(&value)?;
+        write_json_in_txn(&txn, SETTINGS_TABLE, SETTINGS_DEFAULT, &value)?;
+        txn.commit()?;
         Ok(next)
     }
 
@@ -1227,6 +1270,12 @@ impl ConnectionStore {
             .map(serde_json::from_value::<std::collections::HashMap<String, bool>>)
             .transpose()?
             .unwrap_or_default();
+        // The policy serializes itself, so the stored name and the enum
+        // cannot drift apart.
+        let engine_policy = json_path(&value, &["terminal", "keyword_highlights_engine_policy"])
+            .cloned()
+            .and_then(|value| serde_json::from_value::<RegexEnginePolicy>(value).ok())
+            .unwrap_or_default();
         Ok(KeywordHighlightConfig {
             enabled: json_bool(&value, &["terminal", "keyword_highlights_enabled"], false),
             across_wrapped_lines: json_bool(
@@ -1235,6 +1284,7 @@ impl ConnectionStore {
                 false,
             ),
             builtin_rules,
+            engine_policy,
             rules,
         })
     }
@@ -1259,6 +1309,19 @@ impl ConnectionStore {
             &["terminal", "keyword_highlight_builtin_rules"],
             serde_json::to_value(&config.builtin_rules)?,
         );
+        // An older client sees a missing or future policy as Auto. Preserve
+        // either representation when only the rules were edited.
+        let path = &["terminal", "keyword_highlights_engine_policy"];
+        let current = json_path(&value, path)
+            .and_then(|raw| serde_json::from_value::<RegexEnginePolicy>(raw.clone()).ok())
+            .unwrap_or_default();
+        if current != config.engine_policy {
+            set_nested_json_value(
+                &mut value,
+                path,
+                serde_json::to_value(config.engine_policy)?,
+            );
+        }
         let rules = config
             .rules
             .iter()
@@ -1280,11 +1343,12 @@ impl ConnectionStore {
     ) -> Result<(KeywordHighlightConfig, KeywordHighlightImportResult), StorageError> {
         let imported = parse_keyword_highlight_import(raw)?;
         let mut config = self.load_keyword_highlights()?;
-        let result = merge_keyword_highlight_rules(&mut config.rules, imported);
+        let policy = config.engine_policy;
+        let result = merge_keyword_highlight_rules(&mut config.rules, imported, policy);
         if result.imported_rules == 0 && result.updated_rules == 0 {
-            return Err(StorageError::InvalidData(
-                "No valid highlight rules found in import file".to_string(),
-            ));
+            return Err(StorageError::InvalidData(keyword_highlight_import_error(
+                &result,
+            )));
         }
         let saved = self.save_keyword_highlights(&config)?;
         Ok((saved, result))

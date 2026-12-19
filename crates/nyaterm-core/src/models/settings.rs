@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use super::default_true;
 use super::window_decoration::WindowDecoration;
 use super::window_material::{WindowMaterial, default_window_background_opacity};
+use crate::regex_engine::RegexEnginePolicy;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -127,6 +128,10 @@ impl FileManagerUiSettings {
             let Some(view) = value.get(key) else {
                 continue;
             };
+            target.fixed_column_widths = view
+                .get("fixed_column_widths")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or_default();
             if let Some(widths) = view
                 .get("column_widths")
                 .and_then(serde_json::Value::as_object)
@@ -210,6 +215,7 @@ pub struct FileManagerPaneRestore {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct FileManagerPaneUiSettings {
+    pub fixed_column_widths: bool,
     pub column_widths: HashMap<String, u32>,
     pub visible_columns: Vec<String>,
     pub sort_column: String,
@@ -221,6 +227,7 @@ pub struct FileManagerPaneUiSettings {
 impl Default for FileManagerPaneUiSettings {
     fn default() -> Self {
         Self {
+            fixed_column_widths: false,
             column_widths: HashMap::new(),
             visible_columns: ["name", "size", "modified", "permissions"]
                 .map(str::to_string)
@@ -581,6 +588,12 @@ pub struct AppSettingsSummary {
     /// UI chrome font size in px (Tauri appearance.ui_font_size).
     #[serde(default = "default_ui_font_size")]
     pub ui_font_size: u16,
+    /// Percentage of the unmodified terminal row height.
+    #[serde(default = "default_terminal_line_height_percent")]
+    pub terminal_line_height_percent: u16,
+    /// Extra logical pixels per terminal column in tenths of a pixel.
+    #[serde(default)]
+    pub terminal_letter_spacing_tenths: i16,
     /// Terminal regular font weight (Tauri appearance.font_weight).
     #[serde(default = "default_terminal_font_weight")]
     pub terminal_font_weight: u16,
@@ -603,6 +616,12 @@ pub struct AppSettingsSummary {
     pub terminal_scrollback_lines: u32,
     #[serde(default = "default_true")]
     pub terminal_bell_enabled: bool,
+    #[serde(default = "default_true")]
+    pub terminal_tab_bell_enabled: bool,
+    #[serde(default)]
+    pub terminal_tab_activity_enabled: bool,
+    #[serde(default = "default_true")]
+    pub terminal_taskbar_flash_enabled: bool,
     #[serde(default = "default_terminal_keep_alive_mode")]
     pub terminal_keep_alive_mode: String,
     pub terminal_keep_alive_interval: u32,
@@ -918,6 +937,12 @@ fn is_true(value: &bool) -> bool {
     *value
 }
 
+/// Skip an engine policy that still holds its default, so configurations
+/// written before the policy existed keep their original shape on disk.
+fn is_default_engine_policy(value: &RegexEnginePolicy) -> bool {
+    *value == RegexEnginePolicy::default()
+}
+
 impl Default for KeywordHighlightRule {
     fn default() -> Self {
         Self {
@@ -947,6 +972,14 @@ pub struct KeywordHighlightConfig {
     /// Per built-in rule enable map (Tauri `keyword_highlight_builtin_rules`).
     #[serde(default)]
     pub builtin_rules: std::collections::HashMap<String, bool>,
+    /// Which engines a user pattern may use. The default falls back to the
+    /// enhanced engine for the patterns the linear engine rejects, so a rule
+    /// with a look-around keeps working.
+    ///
+    /// The default policy is left out of the serialized form, so a config
+    /// written before the policy existed still round trips unchanged.
+    #[serde(default, skip_serializing_if = "is_default_engine_policy")]
+    pub engine_policy: RegexEnginePolicy,
     #[serde(default)]
     pub rules: Vec<KeywordHighlightRule>,
 }
@@ -956,6 +989,43 @@ pub struct KeywordHighlightImportResult {
     pub imported_rules: usize,
     pub updated_rules: usize,
     pub total_rules: usize,
+    /// Rules the import path refused because a pattern does not compile.
+    pub skipped_rules: usize,
+    /// The first refused rule, so the user learns why it was skipped.
+    pub first_rejection: Option<KeywordHighlightImportRejection>,
+}
+
+/// A rule the import path refused.
+///
+/// The pattern does not compile on the current engine policy, so the rule
+/// would have landed in the settings as a rule that never matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeywordHighlightImportRejection {
+    pub rule_name: String,
+    pub pattern: String,
+    pub message: String,
+    /// The pattern needs the enhanced engine, which the policy disabled.
+    pub needs_enhanced: bool,
+}
+
+// Grid line indices are signed 32-bit values. Leave room for the visible rows.
+pub const MAX_TERMINAL_SCROLLBACK_LINES: u32 = i32::MAX as u32 - u16::MAX as u32;
+
+pub fn normalize_terminal_scrollback_lines(lines: u32) -> u32 {
+    match lines {
+        0 => 0,
+        _ => lines.clamp(100, MAX_TERMINAL_SCROLLBACK_LINES),
+    }
+}
+
+impl AppSettingsSummary {
+    /// Zero requests unlimited history. The grid grows on demand up to its index limit.
+    pub fn terminal_scrollback_limit(&self) -> usize {
+        match normalize_terminal_scrollback_lines(self.terminal_scrollback_lines) {
+            0 => MAX_TERMINAL_SCROLLBACK_LINES as usize,
+            lines => lines as usize,
+        }
+    }
 }
 
 impl Default for AppSettingsSummary {
@@ -982,6 +1052,8 @@ impl Default for AppSettingsSummary {
             minimum_contrast_ratio: default_minimum_contrast_ratio(),
             ui_font_family: default_ui_font_family(),
             ui_font_size: default_ui_font_size(),
+            terminal_line_height_percent: default_terminal_line_height_percent(),
+            terminal_letter_spacing_tenths: 0,
             terminal_font_weight: default_terminal_font_weight(),
             terminal_font_weight_bold: default_terminal_font_weight_bold(),
             bold_default_foreground: false,
@@ -991,6 +1063,9 @@ impl Default for AppSettingsSummary {
             x11_clipboard: false,
             terminal_scrollback_lines: 5000,
             terminal_bell_enabled: true,
+            terminal_tab_bell_enabled: true,
+            terminal_tab_activity_enabled: false,
+            terminal_taskbar_flash_enabled: true,
             terminal_keep_alive_mode: default_terminal_keep_alive_mode(),
             terminal_keep_alive_interval: 30,
             terminal_timestamp_format: default_terminal_timestamp_format(),
@@ -1281,6 +1356,13 @@ fn default_ui_font_family() -> String {
 
 fn default_ui_font_size() -> u16 {
     16
+}
+
+pub const TERMINAL_LINE_HEIGHT_PERCENT: std::ops::RangeInclusive<u16> = 80..=200;
+pub const TERMINAL_LETTER_SPACING_TENTHS: std::ops::RangeInclusive<i16> = -20..=50;
+
+pub fn default_terminal_line_height_percent() -> u16 {
+    100
 }
 
 fn default_terminal_font_weight() -> u16 {
@@ -1797,6 +1879,7 @@ mod file_manager_tests {
     #[test]
     fn file_manager_raw_directory_and_column_preferences_round_trip() {
         let mut settings = FileManagerUiSettings::default();
+        settings.left_view.fixed_column_widths = true;
         settings.left_view.column_widths.insert("name".into(), 400);
         settings.left_view.row_height = 28;
         settings.left_view.directories.push(FileManagerPaneRestore {

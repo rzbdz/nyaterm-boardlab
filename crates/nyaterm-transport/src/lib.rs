@@ -64,11 +64,14 @@ pub mod adb_shell;
 pub mod browser_relay;
 pub mod connection_attempt;
 pub mod et;
+pub mod host_scan;
 #[cfg(windows)]
 pub mod local_conpty;
 pub mod mosh;
 pub mod network_route;
 pub mod networktools;
+pub mod ping;
+pub mod port_scan;
 pub mod protocol_transfer;
 pub mod security_key;
 pub mod ssh_channel;
@@ -81,6 +84,7 @@ mod environment;
 mod http_proxy;
 pub mod local_shell;
 mod local_shell_integration;
+mod post_login;
 mod reconnect_cwd;
 pub mod serial_hub;
 mod session_config;
@@ -98,9 +102,11 @@ pub mod ssh_authentication;
 pub mod ssh_keys;
 mod ssh_mailbox;
 mod tcp_keepalive;
+pub mod tcp_probe;
 mod telnet_codec;
 mod telnet_input;
 mod telnet_prompts;
+pub mod terminal_encoding;
 pub mod tmux;
 #[cfg(all(test, windows))]
 mod windows_command_input_tests;
@@ -115,7 +121,9 @@ mod ssh_shell_integration;
 mod tunnel;
 mod x11;
 
-pub use tunnel::{SshTunnelConfig, SshTunnelInfo, SshTunnelManager, SshTunnelMode};
+pub use tunnel::{
+    SshTunnelConfig, SshTunnelInfo, SshTunnelManager, SshTunnelMode, SshTunnelStatus,
+};
 pub use x11::{
     X11AuthRewriter, X11DisplayTarget, X11ForwardingConfig, effective_x11_display,
     prepare_x11_forwarding, resolve_x11_display_spec, resolve_x11_display_targets,

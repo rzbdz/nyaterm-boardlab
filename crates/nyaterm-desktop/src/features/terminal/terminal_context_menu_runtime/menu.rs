@@ -483,6 +483,7 @@ impl NyaTermApp {
             "extensions",
             self.extension_context_menu(&session_id, &selected, false, cx),
         );
+        groups.insert("encoding", self.terminal_encoding_menu(&session_id, cx));
         let layout = &self.settings.summary().action_layouts.terminal_menu;
         let mut previous_group = None;
         for id in layout.visible(
@@ -495,7 +496,7 @@ impl NyaTermApp {
                         "quick_command" | "online_search" | "ai" | "translate" => 0,
                         "serial_upload" | "clear" => 1,
                         "automation" | "recording" => 2,
-                        "highlight" | "local_mode" => 3,
+                        "highlight" | "local_mode" | "encoding" => 3,
                         _ => 4,
                     };
                     if previous_group != Some(category) {
@@ -810,7 +811,7 @@ mod tests {
                     "Copy",
                     "Paste",
                     "Paste Selected Text",
-                    "Find...",
+                    "Find…",
                     "Select All",
                     "",
                     "Customize…"
@@ -848,7 +849,7 @@ mod tests {
                 .iter()
                 .position(|item| item.test_color_swatch_items().is_some())
                 .unwrap();
-            assert_eq!(selected[color + 1].test_label(), "Keyword Highlight...");
+            assert_eq!(selected[color + 1].test_label(), "Keyword Highlight…");
             let clear = selected
                 .iter()
                 .position(|item| item.test_label() == "Clear")
@@ -901,7 +902,7 @@ mod tests {
                 "Copy",
                 "Paste",
                 "Paste Selected Text",
-                "Find...",
+                "Find…",
                 "Select All",
                 "",
                 "Save as Quick Command",
@@ -915,7 +916,7 @@ mod tests {
                 "Session Logs",
                 "",
                 "",
-                "Keyword Highlight...",
+                "Keyword Highlight…",
                 "Toggle local mode",
                 "",
                 "Customize…",
@@ -925,7 +926,7 @@ mod tests {
             labels(&empty),
             [
                 "Paste",
-                "Find...",
+                "Find…",
                 "Select All",
                 "",
                 "Clear",
@@ -934,14 +935,14 @@ mod tests {
                 "Macros & Scripts",
                 "Session Logs",
                 "",
-                "Keyword Highlight...",
+                "Keyword Highlight…",
                 "Toggle local mode",
                 "",
                 "Customize…",
             ]
         );
         assert!(!labels(&selected).contains(&"Open Link"));
-        assert!(!labels(&selected).contains(&"More Actions..."));
+        assert!(!labels(&selected).contains(&"More Actions…"));
 
         // The selection menu carries the nine paintable quick colors; the
         // reserved custom indicator stays hidden until a custom rule matches.
@@ -994,7 +995,7 @@ mod tests {
                 "Start Raw Log",
                 "",
                 "Save Text",
-                "Settings...",
+                "Settings…",
             ]
         );
         assert_eq!(
@@ -1545,7 +1546,7 @@ mod tests {
                 "Show in Folder",
                 "",
                 "Save Text",
-                "Settings...",
+                "Settings…",
             ]
         );
         assert_eq!(
@@ -1555,7 +1556,7 @@ mod tests {
                 "Start Raw Log",
                 "",
                 "Save Text",
-                "Settings...",
+                "Settings…",
             ]
         );
         assert_eq!(
@@ -1604,7 +1605,7 @@ mod tests {
                 "Show in Folder",
                 "",
                 "Save Text",
-                "Settings...",
+                "Settings…",
             ]
         );
     }

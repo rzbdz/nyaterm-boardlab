@@ -9,13 +9,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.ci import test_rust
+from scripts.ci import select_rust_jobs, test_rust
+from scripts.tests.test_select_rust_jobs import dependency_closure, manifest_graph
 
 
 class RustTestRunnerTests(unittest.TestCase):
     def test_unicode_child_output_survives_a_windows_code_page_console(self):
         captured = io.BytesIO()
-        console = io.TextIOWrapper(captured, encoding="cp1252")
+        console = io.TextIOWrapper(captured, encoding="cp1252", newline="\n")
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             log = root / "unicode.log"
@@ -48,7 +49,7 @@ class RustTestRunnerTests(unittest.TestCase):
             else:
                 text = "test result: ok. 0 passed; 0 failed; 0 ignored\n" if name in empty else (
                     "test result: ok. 1 passed; 0 failed; 0 ignored\n")
-                if name in {"desktop", "rest"} and name not in missing:
+                if name in {"desktop", "rest", "platform"} and name not in missing:
                     junit = root / "artifacts/nextest" / f"ci-{name}" / "junit.xml"
                     junit.parent.mkdir(parents=True, exist_ok=True)
                     case = "" if name in empty else '<testcase name="fixture"/>'
@@ -66,32 +67,92 @@ class RustTestRunnerTests(unittest.TestCase):
             report = json.loads((root / "artifacts/rust-tests" / suite / "summary.json").read_text())
             return result, report, calls
 
+    def test_cargo_failures_are_classified_without_publishing_panic_details(self):
+        log = ("test one ... FAILED\ntest two ... FAILED\n"
+               "---- one stdout ----\nassertion failed: private-data\n"
+               "---- two stdout ----\nwire read timeout for target 2\n")
+        self.assertEqual(test_rust.test_failures(log, None), [
+            {"name": "one", "kind": "assertion"}, {"name": "two", "kind": "timeout"}])
+        self.assertEqual(test_rust.failure_kind("error[E1234]"), "compile")
+        self.assertEqual(test_rust.failure_kind("signal: 9"), "process")
+        self.assertEqual(test_rust.failure_kind(""), "unknown")
+
+    def test_summary_limits_names_and_omits_junit_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            xml = root / "fixture.xml"
+            xml.write_text('<testsuite><testcase name="safe::test"><failure message="timeout"/>'
+                           '<system-err>private-data</system-err></testcase>'
+                           '<testcase name="&lt;private-data&gt;"><error/></testcase></testsuite>')
+            failures = test_rust.test_failures("", xml)
+            _, report, _ = self.execute(missing=("desktop",))
+            stage = report["stages"][0]
+            self.assertEqual(stage["failure_kind"], "invalid or missing JUnit")
+            stage["failures"] = failures * 10
+            test_rust.write_report(root, report, {})
+            summary = (root / "summary.md").read_text(encoding="utf-8")
+            self.assertIn("safe::test", summary)
+            self.assertIn("timeout", summary)
+            self.assertIn("5 additional", summary)
+            self.assertNotIn("private-data", summary)
+
     def test_full_runs_both_suites_and_preserves_all_cargo_only_coverage(self):
         result, report, calls = self.execute()
         self.assertEqual(result, 0)
         self.assertEqual([stage["name"] for stage in report["stages"]],
-                         ["desktop", "application", "desktop-doc", "rest", "rest-doc"])
+                         ["desktop", "application", "desktop-doc", "rest-fast", "rest", "rest-doc"])
         self.assertIn(["cargo", "test", "-p", "nyaterm-app", "--locked", "--no-fail-fast"], calls)
+        fast = next(command for command in calls if "--lib" in command and "--bins" in command)
+        for crate in test_rust.FAST_CARGO_CRATES:
+            self.assertIn(crate, fast)
         rest = next(command for command in calls if "ci-rest" in command)
         self.assertIn(test_rust.ACP_FEATURE, rest)
         self.assertIn("nyaterm-app", rest)
         self.assertIn("nyaterm-desktop", rest)
+        for crate in test_rust.FAST_CARGO_CRATES:
+            self.assertIn(crate, rest)
         self.assertEqual(sum("--doc" in command for command in calls), 2)
 
+    def test_platform_suite_runs_only_os_sensitive_crates_without_gpui_desktop_closure(self):
+        result, report, calls = self.execute("platform")
+        self.assertEqual(result, 0)
+        self.assertEqual([stage["name"] for stage in report["stages"]], ["platform"])
+        platform_cmd = next(command for command in calls if "ci-platform" in command)
+        self.assertIn(test_rust.ACP_FEATURE, platform_cmd)
+        for crate in test_rust.PLATFORM_CRATES:
+            self.assertIn(crate, platform_cmd)
+
+        known = set(select_rust_jobs.KNOWN_CRATES)
+        desktop_pair = {"nyaterm-desktop", "nyaterm-app"}
+        fast_set = set(test_rust.FAST_CARGO_CRATES)
+        platform_set = set(test_rust.PLATFORM_CRATES)
+        self.assertLessEqual(fast_set, known - desktop_pair)
+        self.assertLessEqual(platform_set, known - desktop_pair)
+        self.assertTrue(fast_set.isdisjoint(platform_set))
+
+        graph = manifest_graph(test_rust.ROOT)
+        closure = dependency_closure(graph, platform_set)
+        self.assertTrue({"nyaterm-desktop", "nyaterm-app", "nyaterm-ui", "nyaterm-terminal-gpui"}.isdisjoint(closure))
+
     def test_every_stage_failure_propagates_without_masking_later_stages(self):
-        for name in ("desktop", "application", "desktop-doc", "rest", "rest-doc"):
+        for name in ("desktop", "application", "desktop-doc", "rest-fast", "rest", "rest-doc"):
             with self.subTest(name=name):
                 result, report, _ = self.execute(failures=(name,))
                 self.assertEqual(result, 1)
-                self.assertEqual(len(report["stages"]), 5)
+                self.assertEqual(len(report["stages"]), 6)
                 self.assertEqual([stage["name"] for stage in report["stages"] if stage["exit_code"]], [name])
 
     def test_missing_or_empty_nextest_results_fail_even_when_command_returns_success(self):
-        for options in ({"missing": ("desktop",)}, {"empty": ("rest",)}, {"empty": ("application",)}):
+        for options in (
+            {"missing": ("desktop",)},
+            {"empty": ("rest-fast",)},
+            {"empty": ("rest",)},
+            {"empty": ("application",)},
+        ):
             with self.subTest(options=options):
                 result, report, _ = self.execute(**options)
                 self.assertEqual(result, 1)
-                self.assertEqual(len(report["stages"]), 5)
+                self.assertEqual(len(report["stages"]), 6)
 
     def test_zero_doctests_is_valid(self):
         result, _, _ = self.execute(empty=("desktop-doc", "rest-doc"))
@@ -99,7 +160,7 @@ class RustTestRunnerTests(unittest.TestCase):
 
     def test_split_suites_exactly_cover_full_without_duplicate_stages(self):
         self.assertEqual(test_rust.stages("full"), test_rust.stages("desktop") + test_rust.stages("rest"))
-        for suite in ("desktop", "rest"):
+        for suite in ("desktop", "rest", "platform"):
             self.assertEqual(self.execute(suite)[0], 0)
 
     def test_missing_tools_report_setup_failure_and_do_not_execute_tests(self):

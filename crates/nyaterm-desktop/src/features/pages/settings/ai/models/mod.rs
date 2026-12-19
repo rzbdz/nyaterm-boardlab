@@ -1,6 +1,6 @@
 use super::super::settings_switch;
 use super::{ai_card, ai_provider_row, ai_section};
-use crate::features::ai::ConnectionStatus;
+use crate::features::ai::{ConnectionStatus, ProviderMessage};
 use crate::features::pages::settings::global_search::item as settings_search_item;
 use crate::features::pages::settings::panel::SettingsPanel;
 use crate::theme::ThemePalette;
@@ -149,7 +149,9 @@ impl SettingsPanel {
                                                     .flex()
                                                     .items_center()
                                                     .gap_1()
-                                                    .text_size(px(11.))
+                                                    .text_size(
+                                                        nyaterm_ui::typography::UI_CAPTION_REMS,
+                                                    )
                                                     .text_color(rgb(status_color(palette, status)))
                                                     .child(status_dot(palette, status))
                                                     .child(
@@ -222,7 +224,7 @@ impl SettingsPanel {
                     .child(t!("ai.providerList"))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                             .font_weight(FontWeight::NORMAL)
                             .text_color(rgb(palette.text_muted))
                             .child(t!("ai.providerCount", count = credentials.len())),
@@ -284,7 +286,7 @@ impl SettingsPanel {
             .when(duplicate, |body| {
                 body.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                         .text_color(rgb(palette.danger))
                         .child(t!("ai.providerNameDuplicate")),
                 )
@@ -359,7 +361,7 @@ impl SettingsPanel {
         }
         let mut custom_headers = div().flex().flex_col().gap_2().child(
             div()
-                .text_size(px(12.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .text_color(rgb(palette.text_muted))
                 .child(t!("ai.customHeaderDesc")),
         );
@@ -431,7 +433,7 @@ impl SettingsPanel {
                         |body, error| {
                             body.child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                     .text_color(rgb(palette.danger))
                                     .child(t!(match error {
                                         CustomHeaderError::InvalidName =>
@@ -453,7 +455,7 @@ impl SettingsPanel {
                     .when(name_duplicate, |body| {
                         body.child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                                 .text_color(rgb(palette.danger))
                                 .child(t!("ai.customHeaderNameDuplicate")),
                         )
@@ -574,7 +576,7 @@ impl SettingsPanel {
             rows = rows.child(
                 div()
                     .pb_3()
-                    .text_size(px(12.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.text_muted))
                     .child(t!("ai.manualModelExists", model = existing.name.clone())),
             );
@@ -711,7 +713,7 @@ impl SettingsPanel {
             rows = rows.child(
                 div()
                     .py_5()
-                    .text_size(px(12.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.text_muted))
                     .child(t!("ai.noModels")),
             );
@@ -720,7 +722,7 @@ impl SettingsPanel {
             rows = rows.child(
                 div()
                     .pt_3()
-                    .text_size(px(12.))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                     .text_color(rgb(palette.warning))
                     .child(t!("ai.enableOneModelHint")),
             );
@@ -731,10 +733,28 @@ impl SettingsPanel {
             cx,
         ));
         if let Some(message) = view.message {
+            let (message, color) = match message {
+                ProviderMessage::Discovering => (
+                    t!("ai.status.discoveringModels").into_owned(),
+                    palette.text_muted,
+                ),
+                ProviderMessage::Discovered(0) => {
+                    (t!("ai.status.discoveryEmpty").into_owned(), palette.warning)
+                }
+                ProviderMessage::Discovered(count) => (
+                    t!("ai.status.discoveryCount", count = count).into_owned(),
+                    palette.success,
+                ),
+                ProviderMessage::DiscoveryFailed(error) => (
+                    t!("ai.status.discoveryFailed", error = error).into_owned(),
+                    palette.warning,
+                ),
+                ProviderMessage::Diagnostic(error) => (error, palette.warning),
+            };
             page = page.child(
                 div()
-                    .text_size(px(12.))
-                    .text_color(rgb(palette.warning))
+                    .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
+                    .text_color(rgb(color))
                     .child(message),
             );
         }
@@ -754,7 +774,7 @@ impl SettingsPanel {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(10.))
+                .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
                 .text_color(rgb(palette.accent))
                 .child("C")
                 .into_any_element();
@@ -820,7 +840,7 @@ fn model_row(
                 .flex_grow(1.)
                 .max_w_full()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .tooltip({
                     let name = model.name.clone();
                     move |window, cx| NyaTooltip::new(name.clone()).build(window, cx)
@@ -877,7 +897,7 @@ fn model_badge(palette: ThemePalette, text: impl Into<SharedString>) -> impl Int
         .border_1()
         .border_color(rgb(palette.border))
         .px_1()
-        .text_size(px(10.))
+        .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
         .text_color(rgb(palette.text_muted))
         .child(text.into())
 }

@@ -449,7 +449,7 @@ impl NyaTermApp {
         let encoding = self
             .session
             .metadata(session_id)
-            .and_then(|metadata| metadata.launch_config.encoding())
+            .and_then(|metadata| metadata.effective_encoding())
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| self.settings.summary().interaction_default_encoding.clone());
         let scrollback_limit = self.terminal_scrollback_line_limit();
@@ -645,24 +645,25 @@ impl NyaTermApp {
         self.commands.cancel_staged_quick_command(&old_id);
         self.session.mark_session_disconnected(&old_id);
         self.close_terminal_executions_for_session(&old_id, cx);
+        let android_view = match &metadata.launch_config {
+            SessionLaunchConfig::AdbShell(_) => {
+                Some(nyaterm_core::models::android::AndroidViewKind::Shell)
+            }
+            SessionLaunchConfig::AdbFiles(_) => {
+                Some(nyaterm_core::models::android::AndroidViewKind::Files)
+            }
+            SessionLaunchConfig::AdbScreen(_) => {
+                Some(nyaterm_core::models::android::AndroidViewKind::Screen)
+            }
+            _ => None,
+        };
         if let Some(connection) = saved.filter(|_| serial_config.is_none()) {
             let ssh_runtime_mode = metadata.ssh_runtime_mode();
             self.continue_saved_connection_start(
                 connection,
                 SavedConnectionStartOptions {
                     ssh_runtime_mode,
-                    android_view: match metadata.launch_config {
-                        SessionLaunchConfig::AdbShell(_) => {
-                            Some(nyaterm_core::models::android::AndroidViewKind::Shell)
-                        }
-                        SessionLaunchConfig::AdbFiles(_) => {
-                            Some(nyaterm_core::models::android::AndroidViewKind::Files)
-                        }
-                        SessionLaunchConfig::AdbScreen(_) => {
-                            Some(nyaterm_core::models::android::AndroidViewKind::Screen)
-                        }
-                        _ => None,
-                    },
+                    android_view,
                     custom_name,
                     tab_color: custom_color,
                     locked,
@@ -694,11 +695,27 @@ impl NyaTermApp {
         let source_connection_id = metadata.source_connection_id;
         let ai_execution_profile = metadata.ai_execution_profile;
         match launch_config {
-            SessionLaunchConfig::AdbShell(_)
-            | SessionLaunchConfig::AdbFiles(_)
-            | SessionLaunchConfig::AdbScreen(_) => {
-                self.shell
-                    .set_status(rust_i18n::t!("android.connectionUnavailable").into_owned());
+            SessionLaunchConfig::AdbShell(config)
+            | SessionLaunchConfig::AdbFiles(config)
+            | SessionLaunchConfig::AdbScreen(config) => {
+                if config.temporary {
+                    self.start_adb_target(
+                        config,
+                        SavedConnectionStartOptions {
+                            custom_name,
+                            tab_color: custom_color,
+                            locked,
+                            insert_index: Some(source_index),
+                            reconnect_session_id: Some(old_id.clone()),
+                            ..Default::default()
+                        },
+                        android_view.expect("ADB view"),
+                        cx,
+                    );
+                } else {
+                    self.shell
+                        .set_status(rust_i18n::t!("android.connectionUnavailable").into_owned());
+                }
             }
             SessionLaunchConfig::Local(mut config) => {
                 self.apply_desired_geometry_to_local_config(&mut config);
@@ -865,7 +882,7 @@ impl NyaTermApp {
         let encoding = self
             .session
             .metadata(new_id)
-            .and_then(|metadata| metadata.launch_config.encoding())
+            .and_then(|metadata| metadata.effective_encoding())
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| self.settings.summary().interaction_default_encoding.clone());
         self.terminal.rekey_session_view(old_id, new_id, &encoding);
