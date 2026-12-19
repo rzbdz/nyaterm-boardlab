@@ -1,7 +1,6 @@
 use crate::features::NyaTermApp;
 use gpui::{Context, Window};
 use nyaterm_transport::connection_attempt::ConnectionAttempt;
-use nyaterm_updater::download::download_signed_update;
 
 #[derive(Clone, Debug)]
 pub(crate) enum DownloadState {
@@ -54,18 +53,35 @@ impl NyaTermApp {
         let result_tx = event_tx.clone();
         let blocking_jobs = self.update.read(cx).blocking_jobs();
         let scheduled = blocking_jobs.submit_detached("update-download", move |_| {
-            let result = download_signed_update(
-                &info.latest_version,
-                &directory,
-                &installation,
-                || cancel.check(),
-                |received, total| {
-                    let _ = progress_tx.unbounded_send(super::UpdateEvent::Download {
-                        generation,
-                        state: DownloadState::Downloading { received, total },
-                    });
-                },
-            );
+            // The fork's only package channel is its GitHub releases: the
+            // Windows portable zip, checked against the release's SHA256SUMS
+            // when it carries one. There is no signed manifest to download.
+            let progress = |received, total| {
+                let _ = progress_tx.unbounded_send(super::UpdateEvent::Download {
+                    generation,
+                    state: DownloadState::Downloading { received, total },
+                });
+            };
+            let result = if installation.package
+                == nyaterm_core::updater::UpdatePackageKind::WindowsPortable
+            {
+                nyaterm_updater::github::download_update(
+                    &info.latest_version,
+                    &directory,
+                    &installation,
+                    || cancel.check(),
+                    progress,
+                )
+                .map(|update| update.prepared)
+            } else {
+                Err(nyaterm_updater::error::UpdateError::package(
+                    nyaterm_updater::error::UpdatePackageProblem::Rejected,
+                    format!(
+                        "这个安装方式请在 GitHub releases 手动更新：{}",
+                        nyaterm_updater::github::release_page()
+                    ),
+                ))
+            };
             let state = match result {
                 Ok(prepared) => DownloadState::Ready(prepared),
                 Err(error) => DownloadState::Failed(error),

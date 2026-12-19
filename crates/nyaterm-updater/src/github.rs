@@ -22,6 +22,8 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use nyaterm_core::NativeUpdateInfo;
+
 /// The repository this build updates from.
 pub const RELEASE_REPO: &str = "rzbdz/nyaterm-boardlab";
 const RELEASE_API: &str = "https://api.github.com/repos/rzbdz/nyaterm-boardlab/releases/latest";
@@ -33,6 +35,8 @@ pub struct ForkRelease {
     pub tag: String,
     pub version: String,
     pub notes: Option<String>,
+    /// `published_at` from the GitHub release JSON, when present.
+    pub published_at: Option<String>,
     pub assets: Vec<ForkAsset>,
 }
 
@@ -50,27 +54,99 @@ pub struct ForkAsset {
 /// the same plain version, and is never offered over a plain one).
 pub fn check(current_version: &str) -> Result<Option<ForkRelease>, String> {
     let client = reqwest_client()?;
-    let body = client
+    let response = client
         .get(RELEASE_API)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", user_agent())
         .send()
         .map_err(|error| format!("连不上 GitHub releases：{error}"))?;
-    let status = body.status();
-    if !status.is_success() {
-        return Err(format!("GitHub releases 返回 {status}"));
+    let status = response.status().as_u16();
+    if status == 404 {
+        // The fork repository may have no published release yet (or the
+        // repository is not public). That is "nothing to update to", not a
+        // failure to log on every start.
+        return Ok(None);
     }
-    let text = body
+    let text = response
         .text()
         .map_err(|error| format!("读 GitHub releases 失败：{error}"))?;
-    let release = parse_release(&text)?;
+    interpret_release_response(status, &text, current_version)
+}
+
+/// Interpret GitHub's answer to `GET /releases/latest` as the update check
+/// needs it: 404 is "no release yet", a newer tag is an update, an older or
+/// equal tag is up to date. Pure so it is testable without the network.
+pub fn interpret_release_response(
+    status: u16,
+    body: &str,
+    current_version: &str,
+) -> Result<Option<ForkRelease>, String> {
+    if status == 404 {
+        return Ok(None);
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("GitHub releases 返回 HTTP {status}"));
+    }
+    let release = parse_release(body)?;
     Ok(is_newer(&release.version, current_version).then_some(release))
+}
+
+/// The update check the desktop's update dialog uses. In this fork the only
+/// update source is the GitHub releases of `rzbdz/nyaterm-boardlab`; the
+/// upstream `downloads.nyaterm.app` manifest is never consulted. A repository
+/// with no releases yet is reported as "up to date", never as an error.
+pub fn check_native_update(current_version: &str) -> Result<nyaterm_core::NativeUpdateInfo, String> {
+    // The fork's installable package is the Windows portable zip; other
+    // platforms are never offered a release they cannot install.
+    let target_os = std::env::consts::OS;
+    let result = check(current_version)?;
+    Ok(native_update_info(current_version, result.as_ref(), target_os))
+}
+
+/// [`check_native_update`]'s answer from an already-fetched release, with the
+/// operating system explicit so the shape is testable on any host.
+pub fn native_update_info(
+    current_version: &str,
+    release: Option<&ForkRelease>,
+    target_os: &str,
+) -> NativeUpdateInfo {
+    if target_os != "windows" {
+        return up_to_date_info(current_version);
+    }
+    match release {
+        Some(release) => NativeUpdateInfo {
+            current_version: current_version.to_string(),
+            latest_version: release.version.clone(),
+            release_date: release.published_at.clone(),
+            release_notes: release.notes.clone(),
+            html_url: Some(format!("{RELEASE_PAGE}/tag/{}", release.tag)),
+            available: true,
+        },
+        None => up_to_date_info(current_version),
+    }
+}
+
+fn up_to_date_info(current_version: &str) -> nyaterm_core::NativeUpdateInfo {
+    nyaterm_core::NativeUpdateInfo {
+        current_version: current_version.to_string(),
+        latest_version: current_version.to_string(),
+        release_date: None,
+        release_notes: None,
+        html_url: None,
+        available: false,
+    }
 }
 
 /// The asset this platform installs: the x64 portable zip on Windows, nothing
 /// elsewhere in this version.
 pub fn platform_asset(release: &ForkRelease) -> Option<&ForkAsset> {
-    if !cfg!(target_os = "windows") {
+    platform_asset_for(release, std::env::consts::OS)
+}
+
+/// [`platform_asset`] with the operating system explicit, so the selection can
+/// be tested on any host.
+pub fn platform_asset_for<'a>(release: &'a ForkRelease, target_os: &str) -> Option<&'a ForkAsset> {
+    if target_os != "windows" {
         return None;
     }
     let wanted = format!("NyaTerm_{}_windows_x64_portable.zip", release.version);
@@ -90,9 +166,21 @@ pub fn platform_asset(release: &ForkRelease) -> Option<&ForkAsset> {
 /// reports, and return the archive path. The release's `SHA256SUMS` is checked
 /// separately by [`verify_checksum`], because it is a second download.
 pub fn download(asset: &ForkAsset, dir: &Path) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir)
-        .map_err(|error| format!("建更新目录失败：{error}"))?;
+    download_asset(asset, dir, || Ok(()), |_, _| {})
+}
+
+/// [`download`] with cancellation checks and progress for the desktop's update
+/// dialog. The file lands under its final name only once complete; a cancelled
+/// or failed attempt leaves nothing behind.
+pub fn download_asset(
+    asset: &ForkAsset,
+    dir: &Path,
+    check_cancel: impl Fn() -> Result<(), String>,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|error| format!("建更新目录失败：{error}"))?;
     let archive = dir.join(&asset.name);
+    let partial = dir.join(format!("{}.partial", asset.name));
     let client = reqwest_client()?;
     let mut response = client
         .get(&asset.download_url)
@@ -102,32 +190,157 @@ pub fn download(asset: &ForkAsset, dir: &Path) -> Result<PathBuf, String> {
     if !response.status().is_success() {
         return Err(format!("下载 {} 返回 {}", asset.name, response.status()));
     }
-    let mut file = std::fs::File::create(&archive)
-        .map_err(|error| format!("建 {} 失败：{error}", archive.display()))?;
+    let total = response.content_length().filter(|total| *total > 0);
+    let mut file = std::fs::File::create(&partial)
+        .map_err(|error| format!("建 {} 失败：{error}", partial.display()))?;
     let mut written = 0u64;
     let mut buffer = vec![0u8; 256 * 1024];
-    loop {
-        let read = response
-            .read(&mut buffer)
-            .map_err(|error| format!("下载 {} 中断：{error}", asset.name))?;
-        if read == 0 {
-            break;
+    let result = (|| {
+        loop {
+            check_cancel()?;
+            let read = response
+                .read(&mut buffer)
+                .map_err(|error| format!("下载 {} 中断：{error}", asset.name))?;
+            if read == 0 {
+                break;
+            }
+            file.write_all(&buffer[..read])
+                .map_err(|error| format!("写 {} 失败：{error}", archive.display()))?;
+            written += read as u64;
+            progress(written, total.or((asset.size != 0).then_some(asset.size)));
         }
-        file.write_all(&buffer[..read])
+        if written == 0 {
+            return Err(format!("{} 下载下来是空的", asset.name));
+        }
+        file.flush()
             .map_err(|error| format!("写 {} 失败：{error}", archive.display()))?;
-        written += read as u64;
+        if asset.size != 0 && written != asset.size {
+            return Err(format!(
+                "{} 只下载了 {written} 字节，release 说是 {}",
+                asset.name, asset.size
+            ));
+        }
+        std::fs::rename(&partial, &archive)
+            .map_err(|error| format!("保存 {} 失败：{error}", archive.display()))?;
+        Ok(archive.clone())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&partial);
     }
-    if written == 0 {
-        return Err(format!("{} 下载下来是空的", asset.name));
+    result
+}
+
+/// The GitHub API address of one release by tag.
+pub fn release_tag_api(tag: &str) -> String {
+    format!("https://api.github.com/repos/{RELEASE_REPO}/releases/tags/{tag}")
+}
+
+/// One release of the fork by version (`2.1.5` looks for tag `v2.1.5`, then
+/// `2.1.5`).
+pub fn fetch_release(version: &str) -> Result<ForkRelease, String> {
+    let version = version.trim().trim_start_matches(['v', 'V']);
+    let client = reqwest_client()?;
+    let mut last_status = None;
+    for tag in [format!("v{version}"), version.to_string()] {
+        let response = client
+            .get(release_tag_api(&tag))
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", user_agent())
+            .send()
+            .map_err(|error| format!("连不上 GitHub releases：{error}"))?;
+        let status = response.status().as_u16();
+        if status == 404 {
+            last_status = Some(status);
+            continue;
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("GitHub releases 返回 HTTP {status}"));
+        }
+        let text = response
+            .text()
+            .map_err(|error| format!("读 GitHub releases 失败：{error}"))?;
+        return parse_release(&text);
     }
-    file.flush().ok();
-    if asset.size != 0 && written != asset.size {
-        return Err(format!(
-            "{} 只下载了 {written} 字节，release 说是 {}",
-            asset.name, asset.size
+    Err(format!(
+        "GitHub 上没有找到 {version} 的 release（HTTP {}）",
+        last_status.unwrap_or(404)
+    ))
+}
+
+/// What came of checking an archive against a release's `SHA256SUMS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChecksumOutcome {
+    /// The release published a checksum for the archive, and it matches.
+    Verified,
+    /// The release carried no `SHA256SUMS` asset at all.
+    NotPublished,
+    /// `SHA256SUMS` exists but does not name this archive.
+    NotListed,
+}
+
+/// Check a downloaded archive against the release's `SHA256SUMS` text, when
+/// there is one: a listed digest that does not match is a hard error; a
+/// release without checksums (or without an entry for this file) is reported
+/// but not fatal, as the fork's first releases carried none.
+pub fn verify_release_digest(
+    archive: &Path,
+    name: &str,
+    sums: Option<&str>,
+) -> Result<ChecksumOutcome, String> {
+    let Some(sums) = sums else {
+        return Ok(ChecksumOutcome::NotPublished);
+    };
+    let Some(expected) = checksum_for(sums, name) else {
+        return Ok(ChecksumOutcome::NotListed);
+    };
+    verify_checksum(archive, &expected)?;
+    Ok(ChecksumOutcome::Verified)
+}
+
+/// A release prepared for installation, with what the checksum check found.
+pub struct ForkUpdate {
+    pub prepared: crate::install::PreparedUpdate,
+    pub checksum: ChecksumOutcome,
+}
+
+/// Download the release's Windows portable zip for `version`, check it against
+/// the release's `SHA256SUMS` when present, and prepare it for installation
+/// through the same helper the update dialog uses. The fork's only update
+/// source is GitHub releases, so this replaces the signed-manifest download.
+pub fn download_update(
+    version: &str,
+    directory: &Path,
+    installation: &crate::download::InstallationTarget,
+    check_cancel: impl Fn() -> Result<(), String>,
+    progress: impl FnMut(u64, Option<u64>),
+) -> Result<ForkUpdate, crate::error::UpdateError> {
+    use crate::error::{UpdateError, UpdatePackageProblem};
+    use nyaterm_core::updater::UpdatePackageKind;
+    if installation.package != UpdatePackageKind::WindowsPortable {
+        return Err(UpdateError::package(
+            UpdatePackageProblem::Rejected,
+            "这个版本只能从 GitHub releases 手动更新",
         ));
     }
-    Ok(archive)
+    let release = fetch_release(version).map_err(UpdateError::download)?;
+    let asset = platform_asset(&release).ok_or_else(|| {
+        UpdateError::package(
+            UpdatePackageProblem::Rejected,
+            format!("release {} 没有 Windows x64 便携包", release.version),
+        )
+    })?;
+    let archive = download_asset(asset, directory, check_cancel, progress)
+        .map_err(UpdateError::download)?;
+    let sums = fetch_checksums(&release).map_err(UpdateError::download)?;
+    let checksum = verify_release_digest(&archive, &asset.name, sums.as_deref()).map_err(
+        |message| UpdateError::package(UpdatePackageProblem::Signature, message),
+    )?;
+    let prepared = crate::install::prepare_artifact(
+        archive,
+        installation.executable.clone(),
+        true,
+    )?;
+    Ok(ForkUpdate { prepared, checksum })
 }
 
 /// The release's `SHA256SUMS` text, when the release carries that asset.
@@ -293,14 +506,14 @@ pub fn clean_backups(install_dir: &Path) {
     }
 }
 
-fn reqwest_client() -> Result<zed_reqwest::blocking::Client, String> {
+pub fn reqwest_client() -> Result<zed_reqwest::blocking::Client, String> {
     zed_reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|error| format!("建 HTTP 客户端失败：{error}"))
 }
 
-fn user_agent() -> String {
+pub fn user_agent() -> String {
     format!("nyaterm-app/{}", env!("CARGO_PKG_VERSION"))
 }
 
@@ -318,6 +531,12 @@ pub fn parse_release(body: &str) -> Result<ForkRelease, String> {
         .and_then(|body| body.as_str())
         .map(str::trim)
         .filter(|body| !body.is_empty())
+        .map(str::to_string);
+    let published_at = value
+        .get("published_at")
+        .and_then(|at| at.as_str())
+        .map(str::trim)
+        .filter(|at| !at.is_empty())
         .map(str::to_string);
     let assets = value
         .get("assets")
@@ -339,6 +558,7 @@ pub fn parse_release(body: &str) -> Result<ForkRelease, String> {
         tag: tag.to_string(),
         version,
         notes,
+        published_at,
         assets,
     })
 }
@@ -446,5 +666,130 @@ not-a-digest  NyaTerm_2.2.0_windows_x64_portable.zip
         verify_checksum(&archive, &digest.to_ascii_uppercase()).expect("case does not matter");
         assert!(verify_checksum(&archive, &"0".repeat(64)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_repository_without_releases_is_up_to_date_not_an_error() {
+        use super::{interpret_release_response, native_update_info};
+        assert_eq!(interpret_release_response(404, "", "2.1.5").unwrap(), None);
+        let info = native_update_info("2.1.5", None, "windows");
+        assert!(!info.available);
+        assert_eq!(info.latest_version, "2.1.5");
+        let info = native_update_info("2.1.5", None, "linux");
+        assert!(!info.available);
+        assert!(interpret_release_response(500, "", "2.1.5").is_err());
+        assert!(interpret_release_response(403, "rate limited", "2.1.5").is_err());
+    }
+
+    #[test]
+    fn a_newer_release_becomes_an_available_update_with_its_release_page() {
+        use super::{interpret_release_response, native_update_info};
+        let body = r#"{
+          "tag_name": "v2.2.0",
+          "body": "fixes",
+          "published_at": "2026-12-20T08:00:00Z",
+          "assets": [
+            {"name": "NyaTerm_2.2.0_windows_x64_portable.zip",
+             "browser_download_url": "https://example.invalid/a.zip", "size": 42},
+            {"name": "SHA256SUMS",
+             "browser_download_url": "https://example.invalid/SHA256SUMS", "size": 80}
+          ]
+        }"#;
+        let release = interpret_release_response(200, body, "2.1.5")
+            .unwrap()
+            .expect("a newer release is offered");
+        let info = native_update_info("2.1.5", Some(&release), "windows");
+        assert!(info.available);
+        assert_eq!(info.latest_version, "2.2.0");
+        assert_eq!(info.release_notes.as_deref(), Some("fixes"));
+        assert_eq!(info.release_date.as_deref(), Some("2026-12-20T08:00:00Z"));
+        assert_eq!(
+            info.html_url.as_deref(),
+            Some("https://github.com/rzbdz/nyaterm-boardlab/releases/tag/v2.2.0")
+        );
+        // Another OS is offered nothing (the fork ships only Windows portable).
+        assert!(!native_update_info("2.1.5", Some(&release), "linux").available);
+        // A release that is not newer is not offered.
+        assert_eq!(interpret_release_response(200, body, "2.2.0").unwrap(), None);
+        assert_eq!(interpret_release_response(200, body, "2.3.0").unwrap(), None);
+    }
+
+    #[test]
+    fn the_portable_asset_is_chosen_by_exact_name_then_suffix() {
+        use super::{parse_release, platform_asset_for};
+        let release = parse_release(
+            r#"{"tag_name":"v2.2.0","assets":[
+              {"name":"NyaTerm_2.2.0_windows_x64-setup.exe","browser_download_url":"u0","size":1},
+              {"name":"NyaTerm_2.2.0_windows_x64_portable.zip","browser_download_url":"u1","size":2}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            platform_asset_for(&release, "windows").map(|asset| asset.download_url.as_str()),
+            Some("u1")
+        );
+        assert!(platform_asset_for(&release, "linux").is_none());
+        let legacy = parse_release(
+            r#"{"tag_name":"v2.2.0","assets":[
+              {"name":"NyaTerm_2.2.0_windows_x64_portable.zip","browser_download_url":"u1","size":2}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            platform_asset_for(&legacy, "windows").map(|asset| asset.name.as_str()),
+            Some("NyaTerm_2.2.0_windows_x64_portable.zip")
+        );
+        let missing = parse_release(r#"{"tag_name":"v2.2.0","assets":[]}"#).unwrap();
+        assert!(platform_asset_for(&missing, "windows").is_none());
+    }
+
+    #[test]
+    fn checksum_verification_reports_missing_or_unlisted_without_failing() {
+        use super::{ChecksumOutcome, verify_release_digest};
+        let dir = std::env::temp_dir().join(format!(
+            "nyaterm-github-checksum-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let archive = dir.join("NyaTerm_2.2.0_windows_x64_portable.zip");
+        std::fs::write(&archive, b"portable").expect("write");
+        let digest = "01e782826ae5182220bd6158f883d01ceb1bce659dc020e7c511f802a9aa7737";
+        // No SHA256SUMS in the release: allowed, and reported as such.
+        assert_eq!(
+            verify_release_digest(&archive, "NyaTerm_2.2.0_windows_x64_portable.zip", None),
+            Ok(ChecksumOutcome::NotPublished)
+        );
+        // SHA256SUMS exists but names another file.
+        assert_eq!(
+            verify_release_digest(
+                &archive,
+                "NyaTerm_2.2.0_windows_x64_portable.zip",
+                Some(&format!("{digest}  other.zip\n")),
+            ),
+            Ok(ChecksumOutcome::NotListed)
+        );
+        // Listed and matching.
+        let sums = format!("{digest}  NyaTerm_2.2.0_windows_x64_portable.zip\n");
+        assert_eq!(
+            verify_release_digest(&archive, "NyaTerm_2.2.0_windows_x64_portable.zip", Some(&sums)),
+            Ok(ChecksumOutcome::Verified)
+        );
+        // Listed and mismatched: fatal.
+        let wrong = format!("{}  NyaTerm_2.2.0_windows_x64_portable.zip\n", "0".repeat(64));
+        assert!(
+            verify_release_digest(&archive, "NyaTerm_2.2.0_windows_x64_portable.zip", Some(&wrong))
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn release_json_carries_publication_time() {
+        use super::parse_release;
+        let release = parse_release(
+            r#"{"tag_name":"v2.2.0","published_at":"2026-12-20T08:00:00Z","assets":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(release.published_at.as_deref(), Some("2026-12-20T08:00:00Z"));
     }
 }
