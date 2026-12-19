@@ -399,6 +399,9 @@ impl SettingsFeatureState {
     pub(in crate::features) fn set_serial_bridge_token(&mut self, token: String) {
         self.summary.serial_bridge.token = token;
     }
+    pub(in crate::features) fn set_serial_bridge_upnp(&mut self, enabled: bool) {
+        self.summary.serial_bridge.upnp = enabled;
+    }
     pub(in crate::features) fn set_serial_profile(&mut self, profile: nyaterm_core::SerialProfile) {
         self.summary.serial_profile = profile;
     }

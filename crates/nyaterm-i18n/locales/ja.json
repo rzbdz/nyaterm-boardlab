@@ -477,7 +477,8 @@
       "disable": "無効にする",
       "enable": "有効にする",
       "enableAgent": "%{agent} を有効にする",
-      "disableAgent": "%{agent} を無効にする",      "persistentOn": "Persistent: on",
+      "disableAgent": "%{agent} を無効にする",
+      "persistentOn": "Persistent: on",
       "persistentOff": "Persistent: off",
       "addEnv": "Add environment variable",
       "copy": "新しい設定として複製…",
@@ -6481,7 +6482,9 @@
     "updateApply": "今すぐ更新",
     "updateCheck": "アップデートを確認",
     "updateChecking": "確認中…",
-    "updateUpToDate": "最新です"
+    "updateUpToDate": "最新です",
+    "upnp": "UPnP ポートマッピング",
+    "upnpHint": "NAT の内側でブリッジを動かすとき、ルーターに TCP ポートをこのマシンへ転送させます。自動更新し、停止時に削除します"
   },
   "containerManager": {
     "title": "コンテナー",

@@ -477,7 +477,8 @@
       "disable": "Désactiver",
       "enable": "Activer",
       "enableAgent": "Activer %{agent}",
-      "disableAgent": "Désactiver %{agent}",      "persistentOn": "Persistent: on",
+      "disableAgent": "Désactiver %{agent}",
+      "persistentOn": "Persistent: on",
       "persistentOff": "Persistent: off",
       "addEnv": "Add environment variable",
       "copy": "Dupliquer la configuration…",
@@ -6481,7 +6482,9 @@
     "updateApply": "Mettre à jour",
     "updateCheck": "Rechercher des mises à jour",
     "updateChecking": "Recherche…",
-    "updateUpToDate": "À jour"
+    "updateUpToDate": "À jour",
+    "upnp": "Mappage de port UPnP",
+    "upnpHint": "Derrière un NAT, demander au routeur d'ouvrir un port TCP vers le pont de cette machine ; renouvelé automatiquement et supprimé à l'arrêt du pont"
   },
   "containerManager": {
     "title": "Conteneurs",

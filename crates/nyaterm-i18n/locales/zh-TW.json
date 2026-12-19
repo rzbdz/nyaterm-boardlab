@@ -477,7 +477,8 @@
       "disable": "停用",
       "enable": "啟用",
       "enableAgent": "啟用 %{agent}",
-      "disableAgent": "停用 %{agent}",      "persistentOn": "Persistent: on",
+      "disableAgent": "停用 %{agent}",
+      "persistentOn": "Persistent: on",
       "persistentOff": "Persistent: off",
       "addEnv": "Add environment variable",
       "copy": "複製為新設定…",
@@ -6481,7 +6482,9 @@
     "updateApply": "立即更新",
     "updateCheck": "檢查更新",
     "updateChecking": "檢查中…",
-    "updateUpToDate": "已是最新"
+    "updateUpToDate": "已是最新",
+    "upnp": "UPnP 自動連接埠對映",
+    "upnpHint": "橋接在 NAT 後面時讓路由器自動把連接埠轉到本機；租約會自動續期，橋接停止時清理"
   },
   "containerManager": {
     "title": "容器",

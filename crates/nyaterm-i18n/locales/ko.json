@@ -477,7 +477,8 @@
       "disable": "비활성화",
       "enable": "활성화",
       "enableAgent": "%{agent} 활성화",
-      "disableAgent": "%{agent} 비활성화",      "persistentOn": "Persistent: on",
+      "disableAgent": "%{agent} 비활성화",
+      "persistentOn": "Persistent: on",
       "persistentOff": "Persistent: off",
       "addEnv": "Add environment variable",
       "copy": "새 설정으로 복제…",
@@ -6481,7 +6482,9 @@
     "updateApply": "지금 업데이트",
     "updateCheck": "업데이트 확인",
     "updateChecking": "확인 중…",
-    "updateUpToDate": "최신 버전입니다"
+    "updateUpToDate": "최신 버전입니다",
+    "upnp": "UPnP 포트 매핑",
+    "upnpHint": "NAT 뒤에서 브리지를 실행할 때 라우터가 이 머신으로 TCP 포트를 열도록 합니다. 자동 갱신되며 브리지가 멈추면 제거됩니다"
   },
   "containerManager": {
     "title": "컨테이너",

@@ -477,7 +477,8 @@
       "disable": "Disable",
       "enable": "Enable",
       "enableAgent": "Enable %{agent}",
-      "disableAgent": "Disable %{agent}",      "persistentOn": "Persistent: on",
+      "disableAgent": "Disable %{agent}",
+      "persistentOn": "Persistent: on",
       "persistentOff": "Persistent: off",
       "addEnv": "Add environment variable",
       "copy": "Duplicate configuration…",
@@ -6481,7 +6482,9 @@
     "updateApply": "Update now",
     "updateCheck": "Check for updates",
     "updateChecking": "Checking…",
-    "updateUpToDate": "Up to date"
+    "updateUpToDate": "Up to date",
+    "upnp": "UPnP port mapping",
+    "upnpHint": "Ask the router to open a TCP port to this machine's bridge when it is behind NAT; renewed automatically and removed when the bridge stops"
   },
   "containerManager": {
     "title": "Containers",

@@ -144,6 +144,7 @@ impl SerialBridgeFeatureState {
                 .map(|(port, name)| (port.clone(), name.clone()))
                 .collect(),
             log_dir,
+            upnp_enabled: settings.upnp,
         })
     }
 
@@ -233,6 +234,11 @@ impl SerialBridgeFeatureState {
 
     pub(crate) fn error(&self) -> Option<String> {
         self.error.clone().or_else(|| self.shared.host.error())
+    }
+
+    /// The UPnP port-mapping state of the running bridge, for the panel.
+    pub(crate) fn upnp_status(&self) -> Option<nyaterm_serial_bridge::upnp::UpnpStatus> {
+        self.shared.host.upnp_status()
     }
 
     /// The ports someone remote is using now, by port id — shown on a serial tab.
@@ -570,6 +576,16 @@ impl NyaTermApp {
         self.reconcile_serial_bridge_after_shared_settings(cx);
     }
 
+    /// Turn automatic UPnP port mapping on or off. Turning it off removes the
+    /// router mapping the bridge made (the bridge itself is re-bound, which
+    /// stops the supervisor).
+    pub(in crate::features) fn toggle_serial_upnp(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.settings.summary().serial_bridge.upnp;
+        self.settings.set_serial_bridge_upnp(enabled);
+        self.save_terminal_settings(cx);
+        self.reconcile_serial_bridge_after_shared_settings(cx);
+    }
+
     /// The update row of the serial panel: this fork's own channel, when the
     /// startup check found something (nothing to say when it is up to date).
     fn fork_update_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -684,6 +700,12 @@ impl NyaTermApp {
                 cx,
             )
             .into_any_element();
+        let upnp_summary = self.serial_bridge.upnp_status().map(|status| {
+            format!(
+                "{} · {} · {}",
+                status.backend, status.state, status.detail
+            )
+        });
         let token_box = self
             .text_input_box(
                 "serial.bridge.token",
@@ -914,6 +936,35 @@ impl NyaTermApp {
                                     })),
                             ),
                     )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(palette.text_muted))
+                                            .child(t!("serialPanel.upnp").to_string()),
+                                    )
+                                    .child(
+                                        NyaSwitch::new("serial-upnp")
+                                            .checked(settings.upnp)
+                                            .tooltip(t!("serialPanel.upnpHint").to_string())
+                                            .on_click(cx.listener(|this, _: &bool, _, cx| {
+                                                this.toggle_serial_upnp(cx);
+                                            })),
+                                    ),
+                            )
+                            .when_some(upnp_summary, |this, line| {
+                                this.child(div().text_xs().text_color(rgb(palette.text_dimmed)).child(line))
+                            }),
+                    )
                     .child(self.fork_update_row(cx))
                     .child(
                         div()
@@ -1049,6 +1100,7 @@ mod tests {
                 encoding: "UTF-8".to_string(),
             }),
             disconnected: false,
+            temporary_encoding: None,
         }
     }
 

@@ -499,9 +499,18 @@ pub struct SerialBridgeSettings {
     /// it, with no dialog. On by default — a bench board is expected to stay.
     #[serde(default = "default_serial_reconnect")]
     pub auto_reconnect: bool,
+    /// Ask the router for a UPnP port mapping to the bridge when this machine
+    /// is behind NAT and the bridge listens on a LAN address. On by default;
+    /// turn it off for networks where UPnP must not be used.
+    #[serde(default = "default_serial_upnp")]
+    pub upnp: bool,
 }
 
 fn default_serial_reconnect() -> bool {
+    true
+}
+
+fn default_serial_upnp() -> bool {
     true
 }
 
@@ -533,6 +542,7 @@ impl Default for SerialBridgeSettings {
             host_name: default_serial_bridge_host_title_from_machine(),
             aliases: Default::default(),
             auto_reconnect: default_serial_reconnect(),
+            upnp: default_serial_upnp(),
         }
     }
 }
