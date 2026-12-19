@@ -49,6 +49,10 @@ pub const CONSOLE_TOKEN_HEADER: &str = "x-console-token";
 pub const PRESENCE_HEADER: &str = "x-nyaterm-presence";
 /// The presence entry a `DELETE` withdraws (`PUT` returned it).
 pub const PRESENCE_ID_HEADER: &str = "x-nyaterm-presence-id";
+
+/// A remote reader whose console stream is open is refreshed this often (and on
+/// every output frame), so a busy or idle stream stays listed.
+const PRESENCE_HEARTBEAT: Duration = Duration::from_secs(10);
 /// How many history lines a `?history=1` open returns by default.
 const HISTORY_LINES: usize = 2000;
 /// A presence entry without a heartbeat for this long is forgotten.
@@ -708,7 +712,7 @@ impl Service {
         // last line and closes, and the hub lease is dropped so the device closes.
         // While the stream is open the watcher's presence is refreshed, so an
         // idle console does not fall out of the presence list after the TTL.
-        let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
+        let mut heartbeat = tokio::time::interval(PRESENCE_HEARTBEAT);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         heartbeat.tick().await;
         let live = futures::stream::unfold(
