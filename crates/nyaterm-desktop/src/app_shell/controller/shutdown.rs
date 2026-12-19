@@ -683,6 +683,10 @@ impl DesktopController {
             return;
         };
         self.stop_http_mcp(cx);
+        // The bridge is stopping anyway: withdraw its UPnP port mapping now so
+        // the router does not keep forwarding the port until the lease lapses.
+        // The supervisor's own call is bounded, so this cannot hang the quit.
+        self.serial_shared.stop();
         let http_shutdown = self.http_mcp.previous.take();
         let started_at = std::time::Instant::now();
         tracing::info!(

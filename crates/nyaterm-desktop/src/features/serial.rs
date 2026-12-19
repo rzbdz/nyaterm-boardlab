@@ -64,6 +64,11 @@ impl SerialShared {
         self.hub.clone()
     }
 
+    /// Stop the process's bridge and its UPnP mapping (on quit). Idempotent.
+    pub(crate) fn stop(&self) {
+        self.host.stop();
+    }
+
     /// Route a session manager's serial sessions through the hub, so a tab and
     /// the bridge read one device.
     pub(crate) fn attach(&self, manager: &Arc<SessionManager>) {
