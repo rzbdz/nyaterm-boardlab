@@ -104,6 +104,7 @@ fn streams_output_history_and_input_over_http() {
                     .into_iter()
                     .collect(),
                 log_dir: None,
+                upnp_enabled: false,
             },
         )
         .expect("bridge starts");

@@ -41,6 +41,8 @@ use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+pub mod upnp;
+
 /// The bearer token header boardlab's console-lab contract uses (§3).
 pub const CONSOLE_TOKEN_HEADER: &str = "x-console-token";
 /// How a remote client says who it is.
@@ -94,6 +96,9 @@ pub struct BridgeBind {
     /// Where this program writes its own diagnostics log, so `/v1/debug/log`
     /// can hand it back without the remote side knowing the machine's layout.
     pub log_dir: Option<std::path::PathBuf>,
+    /// Ask the router for a UPnP port mapping to this bridge when the machine
+    /// is behind NAT and the bridge is reachable from the LAN.
+    pub upnp_enabled: bool,
 }
 
 impl Default for BridgeBind {
@@ -105,6 +110,7 @@ impl Default for BridgeBind {
             host_title: "nyaterm".to_string(),
             aliases: HashMap::new(),
             log_dir: None,
+            upnp_enabled: upnp::SETTING_DEFAULT,
         }
     }
 }
@@ -124,6 +130,9 @@ pub struct SerialBridge {
     stopped: Arc<AtomicBool>,
     bind: Arc<Mutex<BridgeBind>>,
     alias_requests: Arc<Mutex<Vec<(String, String)>>>,
+    upnp_status: Arc<Mutex<upnp::UpnpStatus>>,
+    upnp_stop: Arc<AtomicBool>,
+    upnp_done: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
 }
 
 impl SerialBridge {
@@ -165,9 +174,26 @@ impl SerialBridge {
         }
     }
 
+    /// The UPnP port-mapping state, for `/v1/debug` and the desktop panel.
+    pub fn upnp_status(&self) -> upnp::UpnpStatus {
+        self.upnp_status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Stop the listener and the UPnP supervisor. The mapping is withdrawn by
+    /// the supervisor thread; this waits briefly for that to happen (a router
+    /// call has its own timeout).
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
         self.cancel.cancel();
+        self.upnp_stop.store(true, Ordering::Relaxed);
+        if let Ok(mut done) = self.upnp_done.lock()
+            && let Some(receiver) = done.take()
+        {
+            let _ = receiver.recv_timeout(Duration::from_secs(4));
+        }
     }
 }
 
@@ -192,12 +218,37 @@ pub async fn start(hub: SerialHub, bind: BridgeBind) -> std::io::Result<SerialBr
     let bind_slot = Arc::new(Mutex::new(bind));
 
     let alias_requests = Arc::new(Mutex::new(Vec::new()));
+    // UPnP port mapping runs on its own thread: it may call the router for up
+    // to a few seconds, which must never hold up the listener or the desktop's
+    // reconcile. The policy starts from the bind values; the bound port (when
+    // the OS chose one) is the real target.
+    let upnp_enabled = bind_slot
+        .lock()
+        .map(|bind| bind.upnp_enabled)
+        .unwrap_or(upnp::SETTING_DEFAULT);
+    let upnp_policy = upnp::UpnpPolicy::new(upnp_enabled, addr.ip(), addr.port());
+    let upnp_status = Arc::new(Mutex::new(upnp::UpnpStatus::initial(&upnp_policy)));
+    let upnp_stop = Arc::new(AtomicBool::new(false));
+    let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let upnp_done = Arc::new(Mutex::new(Some(done_rx)));
+    if upnp_enabled {
+        let status_slot = Arc::clone(&upnp_status);
+        let stop_flag = Arc::clone(&upnp_stop);
+        let policy = upnp_policy.clone();
+        tokio::task::spawn_blocking(move || {
+            run_upnp_supervisor(policy, status_slot, stop_flag);
+            let _ = done_tx.try_send(());
+        });
+    } else {
+        let _ = done_tx.try_send(());
+    }
     let service = Service {
         hub,
         bind: Arc::clone(&bind_slot),
         presence: Arc::clone(&presence),
         endpoint: endpoint.clone(),
         alias_requests: Arc::clone(&alias_requests),
+        upnp_status: Arc::clone(&upnp_status),
     };
     let accept_cancel = cancel.clone();
     let accept_stopped = Arc::clone(&stopped);
@@ -232,7 +283,51 @@ pub async fn start(hub: SerialHub, bind: BridgeBind) -> std::io::Result<SerialBr
         stopped,
         bind: bind_slot,
         alias_requests,
+        upnp_status,
+        upnp_stop,
+        upnp_done,
     })
+}
+
+/// The UPnP supervisor loop: decide whether a mapping is needed, add it,
+/// renew/verify it on the orchestrator's schedule, withdraw it on stop.
+fn run_upnp_supervisor(
+    policy: upnp::UpnpPolicy,
+    status: Arc<Mutex<upnp::UpnpStatus>>,
+    stop: Arc<AtomicBool>,
+) {
+    let started = Instant::now();
+    let mut orchestrator = upnp::UpnpOrchestrator::new(
+        policy,
+        upnp::platform_backend(),
+        upnp::probe_host_network,
+    );
+    let publish = |orchestrator: &upnp::UpnpOrchestrator| {
+        if let Ok(mut slot) = status.lock() {
+            *slot = orchestrator.status();
+        }
+    };
+    publish(&orchestrator);
+    tracing::info!(
+        state = %orchestrator.status().state,
+        detail = %orchestrator.status().detail,
+        "upnp port mapping"
+    );
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            orchestrator.stop(started.elapsed());
+            publish(&orchestrator);
+            let final_status = orchestrator.status();
+            tracing::info!(state = %final_status.state, detail = %final_status.detail, "upnp port mapping stopped");
+            break;
+        }
+        if orchestrator.tick(started.elapsed()) {
+            publish(&orchestrator);
+            let current = orchestrator.status();
+            tracing::info!(state = %current.state, detail = %current.detail, "upnp port mapping");
+        }
+        std::thread::sleep(upnp::TICK);
+    }
 }
 
 #[derive(Clone)]
@@ -242,6 +337,7 @@ struct Service {
     presence: Arc<PresenceBook>,
     endpoint: BridgeEndpoint,
     alias_requests: Arc<Mutex<Vec<(String, String)>>>,
+    upnp_status: Arc<Mutex<upnp::UpnpStatus>>,
 }
 
 impl Service {
@@ -386,6 +482,11 @@ impl Service {
             .into_iter()
             .map(|(port, entries)| (port, entries.into_iter().map(|mut entry| { entry.seen = None; entry }).collect()))
             .collect();
+        let upnp = self
+            .upnp_status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         json(
             StatusCode::OK,
             &serde_json::json!({
@@ -401,6 +502,7 @@ impl Service {
                 "log_dir": bind.log_dir.as_ref().map(|dir| dir.display().to_string()),
                 "ports": ports,
                 "presence": presence,
+                "upnp": upnp,
             }),
         )
     }
@@ -980,6 +1082,7 @@ struct HostState {
     endpoint: Option<BridgeEndpoint>,
     error: Option<String>,
     presence: Option<Arc<PresenceBook>>,
+    upnp: Option<upnp::UpnpStatus>,
     /// Renames remote clients asked for, drained by the desktop (`BridgeHost::take_alias_requests`).
     alias_requests: Vec<(String, String)>,
 }
@@ -1031,6 +1134,7 @@ impl BridgeHost {
                     if let Ok(mut state) = shared.state.lock() {
                         state.endpoint = Some(bridge.endpoint().clone());
                         state.presence = Some(Arc::clone(&bridge.presence_handle()));
+                        state.upnp = Some(bridge.upnp_status());
                         state.error = None;
                     }
                     let _ = ready_tx.send(Ok(bridge.endpoint().clone()));
@@ -1046,18 +1150,22 @@ impl BridgeHost {
                             },
                             _ = alias_tick.tick() => {
                                 let requests = bridge.take_alias_requests();
-                                if !requests.is_empty()
-                                    && let Ok(mut state) = shared.state.lock()
-                                {
+                                let upnp = bridge.upnp_status();
+                                if let Ok(mut state) = shared.state.lock() {
                                     state.alias_requests.extend(requests);
+                                    if state.upnp.as_ref() != Some(&upnp) {
+                                        state.upnp = Some(upnp);
+                                    }
                                 }
                             }
                         }
                     }
                     bridge.stop();
+                    let upnp = bridge.upnp_status();
                     if let Ok(mut state) = shared.state.lock() {
                         state.endpoint = None;
                         state.presence = None;
+                        state.upnp = Some(upnp);
                     }
                 });
             })
@@ -1167,6 +1275,16 @@ impl BridgeHost {
             .as_ref()
             .map(|presence| presence.live())
             .unwrap_or_default()
+    }
+
+    /// The UPnP port-mapping state of the running (or last) bridge.
+    pub fn upnp_status(&self) -> Option<upnp::UpnpStatus> {
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .upnp
+            .clone()
     }
 }
 

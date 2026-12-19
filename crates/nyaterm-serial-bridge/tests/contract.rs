@@ -190,6 +190,7 @@ fn bind(log_dir: Option<PathBuf>) -> BridgeBind {
         host_title: "bench".to_string(),
         aliases: HashMap::new(),
         log_dir,
+        upnp_enabled: false,
     }
 }
 
@@ -400,6 +401,65 @@ fn the_debug_api_reports_the_bind_ports_and_where_the_log_is() {
     assert!(body.contains("\"presence\""), "{body}");
     assert!(body.contains(&dir.display().to_string()), "{body}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_debug_api_reports_the_upnp_decision_and_a_loopback_bridge_needs_no_mapping() {
+    // The contract test listens on 127.0.0.1: nothing outside this machine can
+    // reach it, so even with UPnP on the supervisor decides no mapping is
+    // needed and never touches a router.
+    let mut bind = bind(None);
+    bind.upnp_enabled = true;
+    let (endpoint, host) = start(SerialHub::default(), bind);
+    let mut body = String::new();
+    for _ in 0..40 {
+        let (status, text) = get(endpoint, "/v1/debug");
+        assert_eq!(status, 200, "{text}");
+        body = text;
+        if body.contains("\"state\":\"not_needed\"") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(body.contains("\"upnp\""), "{body}");
+    assert!(body.contains("\"state\":\"not_needed\""), "{body}");
+    assert!(body.contains("\"enabled\":true"), "{body}");
+    assert!(
+        body.contains("\"description\":\"OCD-"),
+        "the mapping name is reported even when no mapping is made: {body}"
+    );
+    let mut status = host.upnp_status().expect("host exposes the status");
+    for _ in 0..40 {
+        if status.state == "not_needed" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        status = host.upnp_status().expect("host exposes the status");
+    }
+    assert_eq!(status.state, "not_needed", "{status:?}");
+    assert!(status.description.is_some(), "{status:?}");
+    host.stop();
+}
+
+#[test]
+fn the_debug_api_honours_upnp_turned_off() {
+    let mut bind = bind(None);
+    bind.upnp_enabled = false;
+    let (endpoint, host) = start(SerialHub::default(), bind);
+    let (status, body) = get(endpoint, "/v1/debug");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"upnp\""), "{body}");
+    assert!(body.contains("\"state\":\"disabled\""), "{body}");
+    let mut status = host.upnp_status().expect("host exposes the status");
+    for _ in 0..40 {
+        if status.state == "disabled" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        status = host.upnp_status().expect("host exposes the status");
+    }
+    assert_eq!(status.state, "disabled", "{status:?}");
+    host.stop();
 }
 
 #[test]

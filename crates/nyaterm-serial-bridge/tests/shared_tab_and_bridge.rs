@@ -236,6 +236,7 @@ fn bind() -> BridgeBind {
         host_title: "bench".to_string(),
         aliases: HashMap::new(),
         log_dir: None,
+                upnp_enabled: false,
     }
 }
 
