@@ -756,6 +756,10 @@ pub mod windows_natupnp {
             .chars()
             .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
             .collect::<String>();
+        // Adding over an existing mapping of our own is the renew. `Add` on
+        // `HNetCfg.NATUPnP` also refreshes the lease when the mapping exists,
+        // so the port is not removed first (that would leave a window with no
+        // mapping if the add then failed).
         let script = format!(
             "{} try {{ $e=$m.Add({port},'TCP',{port},'{ip}',$true,'{description}'); if ($null -eq $e) {{ Write-Output '路由器拒绝了端口映射'; exit 3 }}; $wan=$e.ExternalIPAddress; Write-Output ('ok|' + $wan) }} catch {{ Write-Output ('添加失败：' + $_.Exception.Message); exit 3 }}",
             collection_preamble(),
@@ -800,7 +804,7 @@ pub mod windows_natupnp {
     /// The LAN address that reaches the default gateway, and that gateway, as
     /// the reference script reads it (`Win32_NetworkAdapterConfiguration`).
     pub fn probe_host_network() -> Option<HostNetwork> {
-        let script = "$ErrorActionPreference='SilentlyContinue'; $w=Get-WmiObject Win32_NetworkAdapterConfiguration | Where-Object { $_.IPEnabled -and $_.DefaultIPGateway -and $_.IPAddress } | Select-Object -First 1; if ($w) { $ip=$w.IPAddress | Where-Object { $_ -match '^\\d+\\.\\d+\\.\\d+\\.\\d+$' } | Select-Object -First 1; $gw=$w.DefaultIPGateway | Where-Object { $_ -match '^\\d+\\.\\d+\\.\\d+\\.\\d+$' } | Select-Object -First 1; if ($ip) { Write-Output ($ip + '|' + $gw) } }";
+        let script = "$ErrorActionPreference='SilentlyContinue'; $w=Get-WmiObject Win32_NetworkAdapterConfiguration | Where-Object { $_.IPEnabled -and $_.DefaultIPGateway } | Select-Object -First 1; if ($w) { $ip=$w.IPAddress | Where-Object { $_ -match '^\\d+\\.\\d+\\.\\d+\\.\\d+$' } | Select-Object -First 1; $gw=$w.DefaultIPGateway | Where-Object { $_ -match '^\\d+\\.\\d+\\.\\d+\\.\\d+$' } | Select-Object -First 1; if ($ip -or $gw) { Write-Output ([string]$ip + '|' + [string]$gw) } }";
         let output = run_powershell(script).ok()?;
         let line = output.lines().map(str::trim).find(|line| !line.is_empty())?;
         let (ip, gateway) = line.split_once('|')?;
