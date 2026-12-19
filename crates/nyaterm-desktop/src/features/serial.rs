@@ -191,7 +191,14 @@ impl SerialBridgeFeatureState {
             (settings.port == 0 || addr.port() == settings.port)
                 && wanted_addr.is_none_or(|wanted| wanted == addr.ip())
         });
-        if listening {
+        // Toggling UPnP off (or on) for an otherwise unchanged bind must restart
+        // the bridge: the supervisor is chosen at start and turning it off
+        // removes the router mapping on stop.
+        let upnp_changed = self
+            .running
+            .as_ref()
+            .is_some_and(|previous| previous.upnp != settings.upnp);
+        if listening && !upnp_changed {
             self.shared.host.update(bind);
             self.running = Some(settings.clone());
             self.error = None;
@@ -238,7 +245,11 @@ impl SerialBridgeFeatureState {
 
     /// The UPnP port-mapping state of the running bridge, for the panel.
     pub(crate) fn upnp_status(&self) -> Option<nyaterm_serial_bridge::upnp::UpnpStatus> {
-        self.shared.host.upnp_status()
+        self.shared
+            .host
+            .is_running()
+            .then(|| self.shared.host.upnp_status())
+            .flatten()
     }
 
     /// The ports someone remote is using now, by port id — shown on a serial tab.
@@ -1039,6 +1050,7 @@ pub(in crate::features) fn with_serial_presence_bar(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     use gpui::{AppContext as _, TestAppContext};
     use nyaterm_core::{AiExecutionProfile, AppRuntime, RuntimeMode, SerialBridgeSettings};
@@ -1146,6 +1158,49 @@ mod tests {
             assert!(!app.serial_bridge.is_running());
             assert_eq!(app.serial_bridge.endpoint(), None);
             let _ = cx;
+        });
+    }
+
+    /// The UPnP switch reaches the running bridge and a toggle restarts it so
+    /// the supervisor starts (or goes away and removes the mapping) as asked.
+    #[test]
+    fn toggling_upnp_restarts_the_bridge_with_the_new_supervisor() {
+        let root = TestConfigDir::new("nyaterm-serial-bridge-upnp");
+        let mut cx = TestAppContext::single();
+        let _cleanup = crate::test_support::TestAppCleanup::new(&cx);
+        let app = app(&mut cx, root.path());
+        let mut settings = bridge_settings();
+        settings.upnp = true;
+        cx.update_entity(&app, |app, cx| {
+            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
+            let status = app.serial_bridge.upnp_status().expect("status follows the bridge");
+            assert!(status.enabled, "UPnP is on in the settings: {status:?}");
+            let _ = cx;
+        });
+        // The loopback decision does not probe a router; it settles on its own
+        // supervisor thread and the host polls it.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let status = cx.update_entity(&app, |app, _| app.serial_bridge.upnp_status());
+            if status.as_ref().is_some_and(|status| status.state == "not_needed") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "UPnP never settled: {status:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        settings.upnp = false;
+        cx.update_entity(&app, |app, _| {
+            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
+            let status = app.serial_bridge.upnp_status().expect("bridge restarted");
+            assert!(!status.enabled, "the toggle reached the bridge: {status:?}");
+            assert_eq!(status.state, "disabled", "{status:?}");
+        });
+        // Turning the bridge off leaves no status from a running instance.
+        settings.enabled = false;
+        cx.update_entity(&app, |app, _| {
+            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
+            assert_eq!(app.serial_bridge.upnp_status(), None);
+            assert_eq!(app.serial_bridge.endpoint(), None);
         });
     }
 
