@@ -3263,6 +3263,7 @@ mod language_tests {
         summary.serial_bridge.enabled = true;
         summary.serial_bridge.port = 8765;
         summary.serial_bridge.token = "secret".to_string();
+        summary.serial_bridge.upnp = false;
         summary
             .serial_bridge
             .aliases
@@ -3271,6 +3272,7 @@ mod language_tests {
         let reloaded = store.load_app_settings_summary().unwrap();
         assert_eq!(reloaded.serial_profile.baud_rate, 921_600);
         assert_eq!(reloaded.serial_profile.encoding, "GBK");
+        assert!(!reloaded.serial_bridge.upnp);
         assert_eq!(reloaded.serial_bridge, summary.serial_bridge);
         assert_eq!(
             reloaded
@@ -3291,6 +3293,19 @@ mod language_tests {
         assert_eq!(defaults.serial_profile.baud_rate, 115_200);
         assert_eq!(defaults.serial_profile.encoding, "UTF-8");
         assert_eq!(defaults.serial_bridge, SerialBridgeSettings::default());
+        // A serial bridge saved before the UPnP switch existed keeps UPnP on:
+        // the switch defaults to on when the key is absent.
+        let older = ConnectionStore::open(TestTempDir::new("nyaterm-serial-settings-older-upnp").path()).unwrap();
+        older
+            .save_settings_value(&json!({
+                "serial": {"bridge": {"enabled": true, "port": 57223, "auto_reconnect": true}}
+            }))
+            .unwrap();
+        let older_summary = older.load_app_settings_summary().unwrap();
+        assert!(older_summary.serial_bridge.enabled);
+        assert_eq!(older_summary.serial_bridge.port, 57223);
+        assert!(older_summary.serial_bridge.auto_reconnect);
+        assert!(older_summary.serial_bridge.upnp);
     }
 
     #[test]
