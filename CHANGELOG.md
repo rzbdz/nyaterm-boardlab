@@ -12,6 +12,12 @@ are preserved from the original changelog and may retain historical release date
 The documentation site publishes the same releases in English and Simplified Chinese
 in `docs-site/src/data/changelogData.ts`; update both locations when preparing a release.
 
+## [2.1.9] - 2026-12-22
+
+### Changed
+
+- **Release:** Publish the Windows NSIS installer and stable MSI next to the portable zip on the fork's GitHub releases, and list every package in `SHA256SUMS` so installed builds can be downloaded and verified directly.
+
 ## [2.1.8] - 2026-12-22
 
 ### Added

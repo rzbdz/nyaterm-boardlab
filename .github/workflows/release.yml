@@ -65,8 +65,9 @@ on:
         description: Allow moving an unpublished draft tag from this exact SHA after signed candidate verification
         type: string
         required: false
-  push:
-    tags: ['v*']
+  # Fork note: tag releases are published by windows-portable.yml. Upstream's
+  # Release workflow expects self-hosted runners and signing secrets that this
+  # fork does not have, so fork `v*` tags must not queue it.
 
 permissions:
   contents: read

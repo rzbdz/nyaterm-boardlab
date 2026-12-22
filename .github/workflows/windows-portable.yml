@@ -5,8 +5,9 @@
 # or with `gh workflow run windows-portable.yml --ref <branch>`.
 #
 # Pushing a `v*` tag builds the same packages and publishes them as a GitHub
-# release of this fork: the portable zip and a `SHA256SUMS` file next to it,
-# which the fork's updater (`rzbdz/nyaterm-boardlab` releases) reads.
+# release of this fork: the portable zip, the NSIS installer, the stable MSI and
+# a `SHA256SUMS` file naming every package, which the fork's updater
+# (`rzbdz/nyaterm-boardlab` releases) reads.
 name: Windows portable (branch build and fork release)
 
 on:
@@ -107,21 +108,33 @@ jobs:
       - name: Say what was built
         shell: bash
         run: echo "source ${GITHUB_SHA}"
-      - name: Write SHA256SUMS for the portable zip
+      - name: Write SHA256SUMS for the Windows packages
         shell: bash
         run: |
           cd dist
           portable="NyaTerm_${NYATERM_VERSION}_windows_x64_portable.zip"
+          installer="NyaTerm_${NYATERM_VERSION}_windows_x64-setup.exe"
+          msi="NyaTerm_${NYATERM_VERSION}_windows_x64.msi"
           test -f "$portable" || {
             echo "::error::portable archive $portable was not built"
+            exit 1
+          }
+          test -f "$installer" || {
+            echo "::error::installer $installer was not built"
             exit 1
           }
           # `<hex>  <file>` lines, the format the updater's checksum parser reads.
           # Git Bash's sha256sum writes the GNU binary marker (`*<file>`) by
           # default, which neither the updater nor the release job accept, so
-          # write the two-space separator explicitly.
-          digest="$(sha256sum "$portable" | cut -d' ' -f1)"
-          printf '%s  %s\n' "$digest" "$portable" > SHA256SUMS
+          # write the two-space separator explicitly. All packages are listed so
+          # users can verify the installers too.
+          assets=("$portable" "$installer")
+          if [ -f "$msi" ]; then assets+=("$msi"); fi
+          : > SHA256SUMS
+          for asset in "${assets[@]}"; do
+            digest="$(sha256sum "$asset" | cut -d' ' -f1)"
+            printf '%s  %s\n' "$digest" "$asset" >> SHA256SUMS
+          done
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -166,16 +179,27 @@ jobs:
           if [ "$tag" != "v${version}" ]; then
             echo "::warning::tag $tag differs from the Cargo version v${version}; the updater compares both"
           fi
+          installer="dist/NyaTerm_${version}_windows_x64-setup.exe"
+          msi="dist/NyaTerm_${version}_windows_x64.msi"
+          test -f "$installer" || {
+            echo "::error::installer $installer is missing"
+            exit 1
+          }
+          assets=("$portable" "$installer")
+          if [ -f "$msi" ]; then assets+=("$msi"); fi
           test -f dist/SHA256SUMS || {
             echo "::error::dist/SHA256SUMS is missing"
             exit 1
           }
-          grep -Eq "^[0-9a-fA-F]{64}  ${name}$" dist/SHA256SUMS || {
-            echo "::error::dist/SHA256SUMS does not name $name"
-            exit 1
-          }
+          for asset in "${assets[@]}"; do
+            asset_name="$(basename "$asset")"
+            grep -Eq "^[0-9a-fA-F]{64}  ${asset_name}$" dist/SHA256SUMS || {
+              echo "::error::dist/SHA256SUMS does not name $asset_name"
+              exit 1
+            }
+          done
           # Create the release (or reuse one that already exists), then replace
           # its assets so a re-run of the job converges.
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --target "$GITHUB_SHA" --title "NyaTerm ${version}" --generate-notes
-          gh release upload "$tag" "$portable" dist/SHA256SUMS --clobber
+          gh release upload "$tag" "${assets[@]}" dist/SHA256SUMS --clobber

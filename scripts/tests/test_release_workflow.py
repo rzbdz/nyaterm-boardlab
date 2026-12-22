@@ -321,15 +321,26 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("tags:\n      - 'v*'", portable.split("jobs:", 1)[0])
         package = fork_jobs["package"]
         self.assertIn("if: github.event_name == 'workflow_dispatch'", package)
-        self.assertIn("sha256sum \"$portable\" > SHA256SUMS", package)
+        self.assertIn('assets=("$portable" "$installer")', package)
+        self.assertIn('if [ -f "$msi" ]; then assets+=("$msi"); fi', package)
+        self.assertIn("printf '%s  %s\\n' \"$digest\" \"$asset\" >> SHA256SUMS", package)
+        self.assertIn("path: dist/*", package)
         release = fork_jobs["release"]
         self.assertIn("needs: package", release)
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", release)
         self.assertIn("contents: write", release)
         self.assertIn("gh release create", release)
         self.assertIn("gh release upload", release)
-        self.assertIn("SHA256SUMS", release)
+        self.assertIn("${assets[@]}", release)
+        self.assertIn("dist/SHA256SUMS", release)
+        self.assertIn('installer="dist/NyaTerm_${version}_windows_x64-setup.exe"', release)
+        self.assertIn('msi="dist/NyaTerm_${version}_windows_x64.msi"', release)
         self.assertNotIn("gh release create", package)
+
+    def test_upstream_release_workflow_does_not_trigger_on_fork_tags(self) -> None:
+        events = WORKFLOW.read_text(encoding="utf-8").split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertNotIn("  push:", events)
+        self.assertIn("  workflow_dispatch:", events)
 
 if __name__ == "__main__":
     unittest.main()
