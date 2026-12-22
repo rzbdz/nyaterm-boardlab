@@ -6484,7 +6484,15 @@
     "updateChecking": "檢查中…",
     "updateUpToDate": "已是最新",
     "upnp": "UPnP 自動連接埠對映",
-    "upnpHint": "橋接在 NAT 後面時讓路由器自動把連接埠轉到本機；租約會自動續期，橋接停止時清理"
+    "upnpHint": "橋接在 NAT 後面時讓路由器自動把連接埠轉到本機；租約會自動續期，橋接停止時清理",
+    "logs": "歷史日誌",
+    "logsBack": "返回",
+    "logsLoading": "正在讀取日誌…",
+    "logsEmpty": "還沒有儲存的序列埠日誌",
+    "logTruncated": "只顯示最近 %{count} 行",
+    "bootAll": "完整日誌",
+    "bootLatest": "最近一次啟動",
+    "bootN": "第 %{count} 次啟動"
   },
   "containerManager": {
     "title": "容器",

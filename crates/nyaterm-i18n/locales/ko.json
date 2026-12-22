@@ -6484,7 +6484,15 @@
     "updateChecking": "확인 중…",
     "updateUpToDate": "최신 버전입니다",
     "upnp": "UPnP 포트 매핑",
-    "upnpHint": "NAT 뒤에서 브리지를 실행할 때 라우터가 이 머신으로 TCP 포트를 열도록 합니다. 자동 갱신되며 브리지가 멈추면 제거됩니다"
+    "upnpHint": "NAT 뒤에서 브리지를 실행할 때 라우터가 이 머신으로 TCP 포트를 열도록 합니다. 자동 갱신되며 브리지가 멈추면 제거됩니다",
+    "logs": "기록 로그",
+    "logsBack": "뒤로",
+    "logsLoading": "로그를 불러오는 중…",
+    "logsEmpty": "저장된 시리얼 로그가 아직 없습니다",
+    "logTruncated": "최신 %{count}줄만 표시합니다",
+    "bootAll": "전체 로그",
+    "bootLatest": "최근 부팅",
+    "bootN": "%{count}번째 부팅"
   },
   "containerManager": {
     "title": "컨테이너",

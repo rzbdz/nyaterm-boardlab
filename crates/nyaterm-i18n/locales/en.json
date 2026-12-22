@@ -6484,7 +6484,15 @@
     "updateChecking": "Checking…",
     "updateUpToDate": "Up to date",
     "upnp": "UPnP port mapping",
-    "upnpHint": "Ask the router to open a TCP port to this machine's bridge when it is behind NAT; renewed automatically and removed when the bridge stops"
+    "upnpHint": "Ask the router to open a TCP port to this machine's bridge when it is behind NAT; renewed automatically and removed when the bridge stops",
+    "logs": "Logs",
+    "logsBack": "Back",
+    "logsLoading": "Loading logs…",
+    "logsEmpty": "No saved log lines yet",
+    "logTruncated": "Showing the newest %{count} lines",
+    "bootAll": "Whole log",
+    "bootLatest": "Latest boot",
+    "bootN": "Boot %{count}"
   },
   "containerManager": {
     "title": "Containers",

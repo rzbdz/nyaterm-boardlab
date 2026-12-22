@@ -847,9 +847,14 @@ pub fn status_json(status: &UpnpStatus) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        HostNetwork, MappingAdded, MappingDecision, MappingTarget, UpnpBackend, UpnpOrchestrator,
+        UpnpPolicy, decide, parse_proc_net_route,
+    };
+    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 100);
     const GATEWAY: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 1);

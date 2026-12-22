@@ -6484,7 +6484,15 @@
     "updateChecking": "Recherche…",
     "updateUpToDate": "À jour",
     "upnp": "Mappage de port UPnP",
-    "upnpHint": "Derrière un NAT, demander au routeur d'ouvrir un port TCP vers le pont de cette machine ; renouvelé automatiquement et supprimé à l'arrêt du pont"
+    "upnpHint": "Derrière un NAT, demander au routeur d'ouvrir un port TCP vers le pont de cette machine ; renouvelé automatiquement et supprimé à l'arrêt du pont",
+    "logs": "Journaux",
+    "logsBack": "Retour",
+    "logsLoading": "Lecture des journaux…",
+    "logsEmpty": "Aucune ligne de journal enregistrée pour le moment",
+    "logTruncated": "Affichage des %{count} dernières lignes",
+    "bootAll": "Journal complet",
+    "bootLatest": "Dernier démarrage",
+    "bootN": "Démarrage %{count}"
   },
   "containerManager": {
     "title": "Conteneurs",

@@ -314,11 +314,8 @@ fn run_upnp_supervisor(
     stop: Arc<AtomicBool>,
 ) {
     let started = Instant::now();
-    let mut orchestrator = upnp::UpnpOrchestrator::new(
-        policy,
-        upnp::platform_backend(),
-        upnp::probe_host_network,
-    );
+    let mut orchestrator =
+        upnp::UpnpOrchestrator::new(policy, upnp::platform_backend(), upnp::probe_host_network);
     let publish = |orchestrator: &upnp::UpnpOrchestrator| {
         if let Ok(mut slot) = status.lock() {
             *slot = orchestrator.status();
@@ -394,8 +391,8 @@ impl Service {
                 .get(AUTHORIZATION)
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.strip_prefix("Bearer "));
-            let authorized = console_token == Some(bind.token.as_str())
-                || bearer == Some(bind.token.as_str());
+            let authorized =
+                console_token == Some(bind.token.as_str()) || bearer == Some(bind.token.as_str());
             if !alias_put && !authorized {
                 return Err(Failure::status(StatusCode::UNAUTHORIZED, "token 不对"));
             }
@@ -415,6 +412,9 @@ impl Service {
             (&Method::GET, ["v1", "ports", port, "console"]) => {
                 self.console(request, port, query.contains("history=1"), &bind)
                     .await
+            }
+            (&Method::GET, ["v1", "ports", port, "logs"]) => {
+                Self::port_logs(port, &query, &bind).await
             }
             (&Method::POST, ["v1", "ports", port, "input"]) => self.input(request, port).await,
             (&Method::PUT, ["v1", "aliases"]) => self.set_aliases(request).await,
@@ -447,8 +447,12 @@ impl Service {
             .await
             .map_err(|error| Failure::status(StatusCode::BAD_REQUEST, error.to_string()))?
             .to_bytes();
-        let wanted: HashMap<String, String> = serde_json::from_slice(&body)
-            .map_err(|error| Failure::status(StatusCode::BAD_REQUEST, format!("别名不是 {{串口: 名字}}：{error}")))?;
+        let wanted: HashMap<String, String> = serde_json::from_slice(&body).map_err(|error| {
+            Failure::status(
+                StatusCode::BAD_REQUEST,
+                format!("别名不是 {{串口: 名字}}：{error}"),
+            )
+        })?;
         let mut applied = HashMap::new();
         for (port, name) in wanted {
             let port = port.trim().to_string();
@@ -470,7 +474,10 @@ impl Service {
                 requests.push((port, name));
             }
         }
-        Ok(json(StatusCode::OK, &serde_json::json!({ "aliases": applied })))
+        Ok(json(
+            StatusCode::OK,
+            &serde_json::json!({ "aliases": applied }),
+        ))
     }
 
     /// `GET /v1/debug`: what the bridge is, what the hub holds, who is remote.
@@ -497,7 +504,18 @@ impl Service {
             .presence
             .live()
             .into_iter()
-            .map(|(port, entries)| (port, entries.into_iter().map(|mut entry| { entry.seen = None; entry }).collect()))
+            .map(|(port, entries)| {
+                (
+                    port,
+                    entries
+                        .into_iter()
+                        .map(|mut entry| {
+                            entry.seen = None;
+                            entry
+                        })
+                        .collect(),
+                )
+            })
             .collect();
         let upnp = self
             .upnp_status
@@ -517,6 +535,11 @@ impl Service {
                 },
                 "token": if bind.token.is_empty() { "none" } else { "set" },
                 "log_dir": bind.log_dir.as_ref().map(|dir| dir.display().to_string()),
+                "serial_log_dir": bind.log_dir.as_ref().map(|dir| {
+                    nyaterm_transport::serial_log::serial_log_root(dir)
+                        .display()
+                        .to_string()
+                }),
                 "ports": ports,
                 "presence": presence,
                 "upnp": upnp,
@@ -529,7 +552,10 @@ impl Service {
     /// the names `GET /v1/debug` lists. Remote debugging without a shell.
     fn debug_log(&self, bind: &BridgeBind, query: &str) -> Result<Response<Body>, Failure> {
         let Some(dir) = bind.log_dir.as_ref() else {
-            return Err(Failure::status(StatusCode::NOT_FOUND, "这个程序没有配置日志目录"));
+            return Err(Failure::status(
+                StatusCode::NOT_FOUND,
+                "这个程序没有配置日志目录",
+            ));
         };
         let mut lines = 400usize;
         let mut wanted_file: Option<String> = None;
@@ -544,7 +570,12 @@ impl Service {
             }
         }
         let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
-            .map_err(|error| Failure::status(StatusCode::INTERNAL_SERVER_ERROR, format!("读日志目录失败：{error}")))?
+            .map_err(|error| {
+                Failure::status(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("读日志目录失败：{error}"),
+                )
+            })?
             .filter_map(|entry| entry.ok())
             .map(|entry| entry.path())
             .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("jsonl"))
@@ -552,7 +583,11 @@ impl Service {
         files.sort();
         let listing: Vec<String> = files
             .iter()
-            .filter_map(|path| path.file_name().and_then(|name| name.to_str()).map(str::to_string))
+            .filter_map(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_string)
+            })
             .collect();
         let file = match wanted_file {
             Some(name) => dir.join(name),
@@ -561,9 +596,16 @@ impl Service {
                 .cloned()
                 .ok_or_else(|| Failure::status(StatusCode::NOT_FOUND, "日志目录里还没有文件"))?,
         };
-        let name = file.file_name().and_then(|name| name.to_str()).map(str::to_string);
-        let tail = read_tail(&file, lines, 2 * 1024 * 1024)
-            .map_err(|error| Failure::status(StatusCode::INTERNAL_SERVER_ERROR, format!("读日志失败：{error}")))?;
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string);
+        let tail = read_tail(&file, lines, 2 * 1024 * 1024).map_err(|error| {
+            Failure::status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("读日志失败：{error}"),
+            )
+        })?;
         Ok(json(
             StatusCode::OK,
             &serde_json::json!({
@@ -590,7 +632,11 @@ impl Service {
 
     fn hosts(&self) -> Response<Body> {
         // The title follows a remote rename; the endpoint's copy is the start.
-        let title = self.bind.lock().map(|bind| bind.host_title.clone()).unwrap_or_default();
+        let title = self
+            .bind
+            .lock()
+            .map(|bind| bind.host_title.clone())
+            .unwrap_or_default();
         let title = if title.trim().is_empty() {
             self.endpoint.host_title.clone()
         } else {
@@ -649,6 +695,50 @@ impl Service {
         json(StatusCode::OK, &serde_json::json!({ "ports": ports }))
     }
 
+    /// `GET /v1/ports/<port>/logs`: the port's saved day logs, queried as
+    /// boardlab's optional log capability asks (`meta`, `at` windows, `grep`/
+    /// `regex`/`since`/`until`/`hits`, `fromLine`, `marks` and `boot=N`).
+    ///
+    /// Reading the day files is blocking file I/O, so it runs on the blocking
+    /// pool rather than on the bridge's request runtime. A bridge without a
+    /// configured log directory answers 404, which boardlab treats as an older
+    /// bridge and falls back from to the bounded console history.
+    async fn port_logs(
+        port: &str,
+        query: &str,
+        bind: &BridgeBind,
+    ) -> Result<Response<Body>, Failure> {
+        let Some(log_dir) = bind.log_dir.as_ref() else {
+            return Err(Failure::status(
+                StatusCode::NOT_FOUND,
+                "这个桥没有配置串口日志目录",
+            ));
+        };
+        let parsed = nyaterm_transport::serial_log::parse_query_string(query)
+            .map_err(|error| Failure::status(StatusCode::BAD_REQUEST, error.to_string()))?;
+        let root = nyaterm_transport::serial_log::serial_log_root(log_dir);
+        let port = port.to_string();
+        let answer = tokio::task::spawn_blocking(move || {
+            nyaterm_transport::serial_log::query_logs(&root, &port, &parsed)
+        })
+        .await
+        .map_err(|error| {
+            Failure::status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("读串口日志失败：{error}"),
+            )
+        })?
+        .map_err(|error| match error {
+            nyaterm_transport::serial_log::LogError::Invalid(message) => {
+                Failure::status(StatusCode::BAD_REQUEST, message)
+            }
+            nyaterm_transport::serial_log::LogError::Io(message) => {
+                Failure::status(StatusCode::INTERNAL_SERVER_ERROR, message)
+            }
+        })?;
+        Ok(json(StatusCode::OK, &answer))
+    }
+
     async fn console(
         &self,
         request: Request<Incoming>,
@@ -703,16 +793,13 @@ impl Service {
         // The hub's channel is a std (blocking) channel; a forwarding thread keeps
         // it off the async runtime and ends when the client or the device does.
         let (forward, events) = tokio::sync::mpsc::unbounded_channel::<SerialHubEvent>();
-        nyaterm_core::runtime::worker::spawn(
-            format!("serial-bridge-{port_name}"),
-            move || {
-                while let Ok(event) = receiver.recv() {
-                    if forward.send(event).is_err() {
-                        break;
-                    }
+        nyaterm_core::runtime::worker::spawn(format!("serial-bridge-{port_name}"), move || {
+            while let Ok(event) = receiver.recv() {
+                if forward.send(event).is_err() {
+                    break;
                 }
-            },
-        )
+            }
+        })
         .map_err(|error| Failure::status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
 
         let presence = Arc::clone(&self.presence);
@@ -884,7 +971,9 @@ fn device_identity(info: &nyaterm_transport::SerialPortInfo) -> String {
             parts.push(serial.to_string());
         }
     }
-    if parts.len() < 2 && let Some(product) = info.product.as_deref() {
+    if parts.len() < 2
+        && let Some(product) = info.product.as_deref()
+    {
         let product = product.trim();
         if !product.is_empty() {
             parts.push(product.to_string());
@@ -911,7 +1000,10 @@ fn read_tail(file: &std::path::Path, lines: usize, max_bytes: u64) -> std::io::R
         collected.remove(0);
     }
     let from = collected.len().saturating_sub(lines);
-    Ok(collected[from..].iter().map(|line| line.to_string()).collect())
+    Ok(collected[from..]
+        .iter()
+        .map(|line| line.to_string())
+        .collect())
 }
 
 /// Decode `%XX` escapes in one URL path segment (`/` stays literal for a port id).
@@ -1167,7 +1259,8 @@ impl BridgeHost {
                     let mut commands = command_rx;
                     // Renames arrive on HTTP threads; fold them into the host
                     // state a poll at a time so the desktop can save them.
-                    let mut alias_tick = tokio::time::interval(std::time::Duration::from_millis(250));
+                    let mut alias_tick =
+                        tokio::time::interval(std::time::Duration::from_millis(250));
                     loop {
                         tokio::select! {
                             command = commands.recv() => match command {

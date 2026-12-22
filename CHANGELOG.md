@@ -12,6 +12,12 @@ are preserved from the original changelog and may retain historical release date
 The documentation site publishes the same releases in English and Simplified Chinese
 in `docs-site/src/data/changelogData.ts`; update both locations when preparing a release.
 
+## [2.1.8] - 2026-12-22
+
+### Added
+
+- **serial:** Persist each shared serial port's output to day logs under the application log directory and serve `GET /v1/ports/<port>/logs` for boardlab's boot-sliced log reads (`boot`, `marks`, `grep`, `hits`, `meta`, `fromLine`, time ranges and window queries), falling back cleanly on older bridges without logs. The Serial Ports panel can now open a port's saved history and switch between its recorded boots.
+
 ## [2.1.5] - 2026-12-19
 
 ### Added

@@ -672,6 +672,7 @@ impl NyaTermApp {
         let process_state = cx.new(|_| crate::app_shell::ProcessStateStore::new(bootstrap));
         let workspace_init = process_state.read(cx).workspace_init(workspace_id);
         let update = cx.new(|_| crate::features::update::UpdateStore::new());
+        let serial_shared = crate::features::serial::SerialShared::new(&runtime);
         let mut app = Self::from_bootstrap(
             runtime,
             stores,
@@ -684,7 +685,7 @@ impl NyaTermApp {
             workspace_init,
             NyaTermStoreClients::new(store_ui, store_blocking),
             SessionHub::new(),
-            crate::features::serial::SerialShared::new(),
+            serial_shared,
             cx,
         );
         app._test_config_dir = Some(test_config_dir);

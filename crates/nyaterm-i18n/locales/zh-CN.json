@@ -6484,7 +6484,15 @@
     "updateChecking": "检查中…",
     "updateUpToDate": "已是最新",
     "upnp": "UPnP 自动端口映射",
-    "upnpHint": "桥接在 NAT 后面时让路由器自动把端口转到本机；租约会自动续期，桥接停止时清理"
+    "upnpHint": "桥接在 NAT 后面时让路由器自动把端口转到本机；租约会自动续期，桥接停止时清理",
+    "logs": "历史日志",
+    "logsBack": "返回",
+    "logsLoading": "正在读日志…",
+    "logsEmpty": "还没有保存的串口日志",
+    "logTruncated": "只显示最近 %{count} 行",
+    "bootAll": "完整日志",
+    "bootLatest": "最近一次启动",
+    "bootN": "第 %{count} 次启动"
   },
   "containerManager": {
     "title": "容器",

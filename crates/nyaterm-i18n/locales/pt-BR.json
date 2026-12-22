@@ -6484,7 +6484,15 @@
     "updateChecking": "Verificando…",
     "updateUpToDate": "Atualizado",
     "upnp": "Mapeamento de porta UPnP",
-    "upnpHint": "Atrás de NAT, pedir ao roteador que abra uma porta TCP para a ponte desta máquina; renovado automaticamente e removido quando a ponte para"
+    "upnpHint": "Atrás de NAT, pedir ao roteador que abra uma porta TCP para a ponte desta máquina; renovado automaticamente e removido quando a ponte para",
+    "logs": "Logs",
+    "logsBack": "Voltar",
+    "logsLoading": "Lendo logs…",
+    "logsEmpty": "Ainda não há linhas de log salvas",
+    "logTruncated": "Mostrando as %{count} linhas mais recentes",
+    "bootAll": "Log completo",
+    "bootLatest": "Último boot",
+    "bootN": "Boot %{count}"
   },
   "containerManager": {
     "title": "Contêineres",

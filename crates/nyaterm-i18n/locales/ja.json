@@ -6484,7 +6484,15 @@
     "updateChecking": "確認中…",
     "updateUpToDate": "最新です",
     "upnp": "UPnP ポートマッピング",
-    "upnpHint": "NAT の内側でブリッジを動かすとき、ルーターに TCP ポートをこのマシンへ転送させます。自動更新し、停止時に削除します"
+    "upnpHint": "NAT の内側でブリッジを動かすとき、ルーターに TCP ポートをこのマシンへ転送させます。自動更新し、停止時に削除します",
+    "logs": "履歴ログ",
+    "logsBack": "戻る",
+    "logsLoading": "ログを読み込み中…",
+    "logsEmpty": "保存されたシリアルログはまだありません",
+    "logTruncated": "最新の %{count} 行を表示しています",
+    "bootAll": "全体のログ",
+    "bootLatest": "最新の起動",
+    "bootN": "%{count} 回目の起動"
   },
   "containerManager": {
     "title": "コンテナー",

@@ -164,6 +164,7 @@ impl DesktopController {
         let mutation_generation = startup
             .shared_store_runtime()
             .map_or(0, |store| store.sync_mutation_generation());
+        let serial_shared = crate::features::serial::SerialShared::new(&runtime);
         Self {
             notes_editor_preferences: Default::default(),
             ai_runtime: crate::ai_runtime::AiRuntime::new(),
@@ -176,7 +177,7 @@ impl DesktopController {
                 .new(|cx| crate::features::plugins::PluginProcess::new(runtime.clone(), cx)),
             runtime,
             session_hub: cx.new(|_| SessionHub::new()),
-            serial_shared: crate::features::serial::SerialShared::new(),
+            serial_shared,
             most_recent_workspace_id: startup
                 .device_windows
                 .most_recent_workspace_id

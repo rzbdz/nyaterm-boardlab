@@ -261,6 +261,9 @@ impl Backlog {
 struct HubShared {
     ports: Mutex<HashMap<String, PortRuntime>>,
     next_subscription: AtomicU64,
+    /// Where persistent day logs are written (`<root>/<port>/YYYY-MM-DD.log`).
+    /// `None` keeps logs in memory only, as before.
+    log_root: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// One owner of serial devices for the whole process. Clone it freely; every
@@ -293,10 +296,27 @@ impl SerialHub {
             shared: Arc::new(HubShared {
                 ports: Mutex::new(HashMap::new()),
                 next_subscription: AtomicU64::new(1),
+                log_root: Mutex::new(None),
             }),
             backlog_bytes,
             open,
         }
+    }
+
+    /// Persist every port's output under `root` (`<root>/<port>/YYYY-MM-DD.log`).
+    /// `None` turns persistence off; the in-memory backlog is unaffected.
+    pub fn set_log_root(&self, root: Option<std::path::PathBuf>) {
+        if let Ok(mut slot) = self.shared.log_root.lock() {
+            *slot = root;
+        }
+    }
+
+    fn log_root(&self) -> Option<std::path::PathBuf> {
+        self.shared
+            .log_root
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, PortRuntime>> {
@@ -445,12 +465,29 @@ impl SerialHub {
         let shared = Arc::clone(&self.shared);
         let worker_stop = stop.clone();
         let name = port_name.to_string();
+        let initial_log_root = self.log_root();
         nyaterm_core::runtime::worker::spawn(format!("serial-hub-reader-{name}"), move || {
             let mut buffer = vec![0_u8; READ_CHUNK];
+            let mut log_root_seen = initial_log_root.clone();
+            let mut log_writer =
+                initial_log_root.map(|root| crate::serial_log::SerialLogWriter::new(root, &name));
             while !worker_stop.load(Ordering::Relaxed) {
                 match reader.read(&mut buffer) {
                     Ok(0) => continue,
                     Ok(read) => {
+                        let root = shared.log_root.lock().ok().and_then(|slot| slot.clone());
+                        if root != log_root_seen {
+                            if let Some(writer) = log_writer.as_mut() {
+                                writer.finish();
+                            }
+                            log_writer = root
+                                .clone()
+                                .map(|root| crate::serial_log::SerialLogWriter::new(root, &name));
+                            log_root_seen = root;
+                        }
+                        if let Some(writer) = log_writer.as_mut() {
+                            writer.push(&buffer[..read]);
+                        }
                         // Read the subscribers *after* the read: one that joined
                         // while this read was parked must still get the bytes.
                         // (A closed one is skipped — it is gone from the list.)
@@ -497,6 +534,9 @@ impl SerialHub {
                         break;
                     }
                 }
+            }
+            if let Some(writer) = log_writer.as_mut() {
+                writer.finish();
             }
         })
         .map_err(|error| SerialHubError::new(format!("起不了串口读线程：{error}")))?;
@@ -977,7 +1017,9 @@ mod fixture_tests {
             let mut seen = Vec::new();
             while let Ok(event) = receiver.recv_timeout(Duration::from_secs(3)) {
                 match event {
-                    SerialHubEvent::Output(data) => seen.push(String::from_utf8_lossy(&data).into_owned()),
+                    SerialHubEvent::Output(data) => {
+                        seen.push(String::from_utf8_lossy(&data).into_owned())
+                    }
                     SerialHubEvent::Lost(_) => {
                         seen.push("lost".into());
                         break;

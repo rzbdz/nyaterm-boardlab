@@ -291,6 +291,10 @@ impl NyaTermApp {
         if self.change_credential_auth_select(id, value, cx) {
             return;
         }
+        if id == "serial.logs.boot" {
+            self.apply_serial_logs_boot_select(value, cx);
+            return;
+        }
         if id == "security-otp-algorithm" {
             self.security.set_otp_algorithm(value);
             cx.notify();

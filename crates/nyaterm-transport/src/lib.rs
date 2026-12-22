@@ -87,6 +87,7 @@ mod local_shell_integration;
 mod post_login;
 mod reconnect_cwd;
 pub mod serial_hub;
+pub mod serial_log;
 mod session_config;
 mod session_event_queue;
 pub mod session_notice;

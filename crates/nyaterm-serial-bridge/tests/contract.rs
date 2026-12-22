@@ -177,7 +177,9 @@ fn mem_hub() -> (SerialHub, MemPort) {
     let opened = port.clone();
     let hub = SerialHub::with_opener(
         64 * 1024,
-        Arc::new(move |_config: &SerialSessionConfig| Ok(Box::new(opened.clone()) as Box<dyn SerialPort>)),
+        Arc::new(move |_config: &SerialSessionConfig| {
+            Ok(Box::new(opened.clone()) as Box<dyn SerialPort>)
+        }),
     );
     (hub, port)
 }
@@ -204,7 +206,9 @@ fn start(hub: SerialHub, bind: BridgeBind) -> (SocketAddr, BridgeHost) {
 /// each request states `Connection: close` and reads to EOF).
 fn get(endpoint: SocketAddr, path: &str) -> (u16, String) {
     let mut stream = std::net::TcpStream::connect(endpoint).expect("connect");
-    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     write!(
         stream,
         "GET {path} HTTP/1.1\r\nHost: bench\r\nConnection: close\r\n\r\n"
@@ -218,7 +222,11 @@ fn get(endpoint: SocketAddr, path: &str) -> (u16, String) {
         .nth(1)
         .and_then(|code| code.parse().ok())
         .unwrap_or(0);
-    let body = text.split("\r\n\r\n").nth(1).unwrap_or_default().to_string();
+    let body = text
+        .split("\r\n\r\n")
+        .nth(1)
+        .unwrap_or_default()
+        .to_string();
     (status, body)
 }
 
@@ -239,7 +247,10 @@ fn health_names_the_service_and_its_port_count() {
     let (status, body) = get(endpoint, "/v1/health");
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("\"ok\":true"), "{body}");
-    assert!(body.contains("\"service\":\"nyaterm-serial-bridge\""), "{body}");
+    assert!(
+        body.contains("\"service\":\"nyaterm-serial-bridge\""),
+        "{body}"
+    );
     assert!(body.contains("\"ports\""), "{body}");
     // The lab contract (§3.5) counts hosts too: this service fronts one machine.
     assert!(body.contains("\"hosts\":1"), "{body}");
@@ -315,7 +326,10 @@ fn every_reader_shares_one_open_handle() {
         .expect("runtime");
     let first = runtime.block_on(async {
         let response = reqwest::Client::new()
-            .get(format!("{}/v1/ports/MEM0/console?history=1", endpoint_url(endpoint)))
+            .get(format!(
+                "{}/v1/ports/MEM0/console?history=1",
+                endpoint_url(endpoint)
+            ))
             .send()
             .await
             .expect("console opens");
@@ -331,7 +345,10 @@ fn every_reader_shares_one_open_handle() {
 
     let (status, body) = get(endpoint, "/v1/debug");
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains("\"open\":true"), "the port stays open: {body}");
+    assert!(
+        body.contains("\"open\":true"),
+        "the port stays open: {body}"
+    );
     assert!(
         body.contains("\"subscribers\":2"),
         "the local tab and the remote share it: {body}"
@@ -342,7 +359,9 @@ fn every_reader_shares_one_open_handle() {
     device.feed(b"shared line\r\n");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let mut backlog = hub.history("MEM0", 50);
-    while std::time::Instant::now() < deadline && !backlog.iter().any(|line| line.contains("shared line")) {
+    while std::time::Instant::now() < deadline
+        && !backlog.iter().any(|line| line.contains("shared line"))
+    {
         std::thread::sleep(Duration::from_millis(20));
         backlog = hub.history("MEM0", 50);
     }
@@ -351,7 +370,10 @@ fn every_reader_shares_one_open_handle() {
         "the device's output is shared, not copied per reader: {backlog:?}"
     );
     let input = serde_json::json!({ "t": "i", "d": base64("hi\r") }).to_string();
-    let status = blocking_post(&format!("{}/v1/ports/MEM0/input", endpoint_url(endpoint)), &input);
+    let status = blocking_post(
+        &format!("{}/v1/ports/MEM0/input", endpoint_url(endpoint)),
+        &input,
+    );
     assert_eq!(status, 204);
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while std::time::Instant::now() < deadline && device.written().is_empty() {
@@ -371,10 +393,22 @@ fn ports_lists_the_machines_ports_and_why_one_is_unusable() {
     assert!(value["ports"].is_array(), "{body}");
     for port in value["ports"].as_array().unwrap() {
         assert!(port.get("id").is_some(), "every port has an id: {port}");
-        assert!(port.get("state").is_some(), "every port says its state: {port}");
-        assert!(port.get("uid").is_some(), "every port carries its identity: {port}");
-        assert!(port.get("usb").is_some(), "every port carries the contract's usb field: {port}");
-        assert!(port.get("note").is_some(), "every port carries note: {port}");
+        assert!(
+            port.get("state").is_some(),
+            "every port says its state: {port}"
+        );
+        assert!(
+            port.get("uid").is_some(),
+            "every port carries its identity: {port}"
+        );
+        assert!(
+            port.get("usb").is_some(),
+            "every port carries the contract's usb field: {port}"
+        );
+        assert!(
+            port.get("note").is_some(),
+            "every port carries note: {port}"
+        );
     }
 }
 
@@ -383,7 +417,10 @@ fn a_port_that_cannot_open_says_access_denied_in_words() {
     // No device exists under this name; the console must refuse with a reason,
     // never answer 200 with a stream that carries none.
     let (endpoint, _host) = start(SerialHub::default(), bind(None));
-    let (status, body) = get(endpoint, &format!("/v1/ports/{}/console", encode("/no/such/device")));
+    let (status, body) = get(
+        endpoint,
+        &format!("/v1/ports/{}/console", encode("/no/such/device")),
+    );
     assert_eq!(status, 503, "{body}");
     assert!(body.contains("\"error\""), "{body}");
     assert!(!body.trim().is_empty(), "{body}");
@@ -395,7 +432,10 @@ fn the_debug_api_reports_the_bind_ports_and_where_the_log_is() {
     let (endpoint, _host) = start(SerialHub::default(), bind(Some(dir.clone())));
     let (status, body) = get(endpoint, "/v1/debug");
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains("\"service\":\"nyaterm-serial-bridge\""), "{body}");
+    assert!(
+        body.contains("\"service\":\"nyaterm-serial-bridge\""),
+        "{body}"
+    );
     assert!(body.contains("\"version\""), "{body}");
     assert!(body.contains("\"addr\""), "{body}");
     assert!(body.contains("\"presence\""), "{body}");
@@ -518,7 +558,10 @@ fn a_remote_rename_of_the_machine_and_a_withdrawn_presence_take_effect() {
         let (status, body) = get(endpoint, "/v1/hosts");
         assert_eq!(status, 200, "{body}");
         let value: serde_json::Value = serde_json::from_str(&body).expect("json");
-        value["hosts"][0]["title"].as_str().unwrap_or_default().to_string()
+        value["hosts"][0]["title"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
     };
     assert_eq!(title(endpoint), "bench");
     assert_eq!(
@@ -570,7 +613,10 @@ fn a_remote_rename_of_the_machine_and_a_withdrawn_presence_take_effect() {
         .get("MEM0")
         .map(|list| list.iter().map(|entry| entry.label.clone()).collect())
         .unwrap_or_default();
-    assert!(labels.contains(&"boardlab: alice".to_string()), "{labels:?}");
+    assert!(
+        labels.contains(&"boardlab: alice".to_string()),
+        "{labels:?}"
+    );
     assert!(labels.contains(&"boardlab: bob".to_string()), "{labels:?}");
     assert_eq!(
         client
@@ -623,7 +669,10 @@ fn a_console_stream_sends_lost_and_ends_when_the_device_goes_away() {
                 Err(_) => break false,
             }
         };
-        assert!(seen.contains("\"t\":\"lost\""), "a final lost frame is sent: {seen}");
+        assert!(
+            seen.contains("\"t\":\"lost\""),
+            "a final lost frame is sent: {seen}"
+        );
         assert!(ended, "the stream closes after lost");
     });
 }
@@ -662,4 +711,197 @@ fn blocking_put(url: &str, body: &str) -> u16 {
         .expect("put")
         .status()
         .as_u16()
+}
+
+/// The optional log endpoint boardlab's nyaterm module calls: a bridge with
+/// serial logs answers the port's saved day files, with boot slicing, search,
+/// windows, marks and metadata; an older bridge without a log directory 404s
+/// so boardlab falls back to the bounded console history.
+#[test]
+fn logs_serves_saved_day_logs_with_boot_slicing_and_reports_bad_queries() {
+    let (hub, device) = mem_hub();
+    let log_dir = temp_dir("logs");
+    let port_root = nyaterm_transport::serial_log::port_log_directory(
+        &nyaterm_transport::serial_log::serial_log_root(&log_dir),
+        "MEM0",
+    );
+    std::fs::create_dir_all(&port_root).unwrap();
+    let boot = |stamp: &str, suffix: &str| {
+        [
+            format!("[{stamp}] sys: 0x10001200"),
+            format!("[{stamp}] U-Boot SPL 2022.10 (Nov 10 2026)"),
+            format!("[{stamp}] OpenSBI v1.3"),
+            format!("[{stamp}] U-Boot 2022.10 (Nov 10 2026)"),
+            format!("[{stamp}] Linux version 6.6.36 (builder) #1 {suffix}"),
+            format!("[{stamp}] login:"),
+        ]
+        .join("\n")
+            + "\n"
+    };
+    let day = boot("2026-12-20 09:00:00", "one") + &boot("2026-12-20 10:00:00", "two");
+    std::fs::write(port_root.join("2026-12-20.log"), day).unwrap();
+    let (endpoint, _host) = start(hub, bind(Some(log_dir.clone())));
+
+    // The hello stream is unchanged; the stamp is what the log lines carry.
+    let (status, body) = get(endpoint, "/v1/ports/MEM0/logs");
+    assert_eq!(status, 200, "{body}");
+    let all: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(all["total"], 12);
+    assert_eq!(all["base"], 0);
+    assert_eq!(all["origin"], "2026-12-20:0");
+    assert_eq!(all["matched"], 12);
+    assert_eq!(all["truncated"], false);
+    assert_eq!(all["lines"][0], "[2026-12-20 09:00:00] sys: 0x10001200");
+    assert_eq!(all["numbers"][11], 11);
+    assert_eq!(all["positions"][0], "2026-12-20:0");
+
+    let (status, body) = get(endpoint, "/v1/ports/MEM0/logs?meta=1");
+    assert_eq!(status, 200, "{body}");
+    let meta: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(meta["total"], 12);
+    assert_eq!(meta["matched"], 12);
+    assert_eq!(meta["lines"], serde_json::json!([]));
+    assert_eq!(meta["origin"], "2026-12-20:0");
+
+    let (status, body) = get(endpoint, "/v1/ports/MEM0/logs?boot=1");
+    assert_eq!(status, 200, "{body}");
+    let one: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(one["numbers"], serde_json::json!([6, 7, 8, 9, 10, 11]));
+    assert_eq!(one["matched"], 6);
+    assert!(
+        one["lines"][0]
+            .as_str()
+            .unwrap()
+            .contains("sys: 0x10001200")
+    );
+
+    let marks = "%5B%7B%22id%22%3A%22rom%22%2C%22pattern%22%3A%22sys%3A%200x10001200%22%2C%22flags%22%3A%22%22%7D%5D";
+    let (status, body) = get(
+        endpoint,
+        &format!("/v1/ports/MEM0/logs?grep=login&hits=1&marks={marks}&maxMarks=100&fromLine=6"),
+    );
+    assert_eq!(status, 200, "{body}");
+    let found: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(found["hits"], serde_json::json!([11]));
+    assert_eq!(found["matched"], 1);
+    assert_eq!(found["marks"][0]["line"], 6);
+    assert_eq!(found["marks"][0]["id"], "rom");
+
+    let (status, body) = get(endpoint, "/v1/ports/MEM0/logs?at=line:8&before=1&after=1");
+    assert_eq!(status, 200, "{body}");
+    let window: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(window["numbers"], serde_json::json!([7, 8, 9]));
+    assert_eq!(window["moreBefore"], true);
+    assert_eq!(window["moreAfter"], true);
+    assert_eq!(window["snapped"], false);
+    assert_eq!(window["at"], window["positions"][1]);
+    let at_line = window["at"].as_str().unwrap();
+    assert!(at_line.starts_with("2026-12-20:"), "{at_line}");
+
+    // A window and a boot count are different reads and are refused together.
+    let (status, body) = get(endpoint, "/v1/ports/MEM0/logs?boot=1&at=line:0");
+    assert_eq!(status, 400, "{body}");
+
+    for bad in [
+        "boot=0",
+        "boot=01",
+        "at=a%20b",
+        "since=yesterday",
+        "limit=0",
+    ] {
+        let (status, body) = get(endpoint, &format!("/v1/ports/MEM0/logs?{bad}"));
+        assert_eq!(status, 400, "{bad}: {body}");
+        assert!(body.contains("\"error\""), "{bad}: {body}");
+    }
+
+    // A bridge without a log directory answers 404 (an older bridge), which
+    // boardlab treats as "no /logs endpoint" and falls back from.
+    let (plain_hub, _plain_device) = mem_hub();
+    let (plain_endpoint, _plain_host) = start(plain_hub, bind(None));
+    let (status, body) = get(plain_endpoint, "/v1/ports/MEM0/logs");
+    assert_eq!(status, 404, "{body}");
+
+    let _ = device;
+    let _ = std::fs::remove_dir_all(&log_dir);
+    let _ = std::fs::remove_dir_all(port_root.parent().unwrap().parent().unwrap());
+}
+
+#[test]
+fn logs_requires_the_console_token_like_the_console_stream() {
+    let (hub, _device) = mem_hub();
+    let log_dir = temp_dir("logs-auth");
+    let mut bind = bind(Some(log_dir.clone()));
+    bind.token = "lab-secret".to_string();
+    let (endpoint, _host) = start(hub, bind);
+    let client = blocking_client();
+    let url = format!("{}/v1/ports/MEM0/logs", endpoint_url(endpoint));
+    assert_eq!(client.get(&url).send().unwrap().status().as_u16(), 401);
+    assert_eq!(
+        client
+            .get(&url)
+            .header("X-Console-Token", "lab-secret")
+            .send()
+            .unwrap()
+            .status()
+            .as_u16(),
+        200
+    );
+    assert_eq!(
+        client
+            .get(&url)
+            .bearer_auth("lab-secret")
+            .send()
+            .unwrap()
+            .status()
+            .as_u16(),
+        200
+    );
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn a_serial_reader_writes_day_logs_that_logs_serves() {
+    let log_dir = temp_dir("logs-live");
+    let (hub, device) = mem_hub();
+    hub.set_log_root(Some(nyaterm_transport::serial_log::serial_log_root(
+        &log_dir,
+    )));
+    let (endpoint, _host) = start(hub, bind(Some(log_dir.clone())));
+    let _lease = {
+        let config = SerialSessionConfig {
+            port_name: "MEM0".to_string(),
+            ..SerialSessionConfig::default()
+        };
+        let _ = config;
+        // Open the device through the console stream so the hub's reader runs.
+        let response = reqwest::blocking::Client::new()
+            .get(format!("{}/v1/ports/MEM0/console", endpoint_url(endpoint)))
+            .send()
+            .expect("console opens");
+        assert_eq!(response.status().as_u16(), 200);
+        response
+    };
+    device.feed(b"boot banner\r\nLinux version 6.6.36 (builder)\n");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut body = String::new();
+    loop {
+        let (status, text) = get(endpoint, "/v1/ports/MEM0/logs?grep=Linux");
+        if status == 200 {
+            body = text;
+            if body.contains("\"matched\":1") {
+                break;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "log never appeared: {body}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let found: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(found["matched"], 1);
+    let line = found["lines"][0].as_str().unwrap();
+    assert!(line.contains("Linux version 6.6.36"), "{line}");
+    assert!(line.starts_with('['), "{line}");
+    let _ = std::fs::remove_dir_all(&log_dir);
 }

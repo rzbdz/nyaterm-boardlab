@@ -14,12 +14,17 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, IntoElement, SharedString, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, IntoElement, ScrollStrategy, SharedString, div, prelude::*, px, rgb,
+    uniform_list,
+};
 use nyaterm_core::{AiExecutionProfile, SerialBridgeSettings};
 use nyaterm_serial_bridge::{BridgeBind, BridgeHost, PresenceEntry};
 use nyaterm_transport::serial_hub::SerialHub;
 use nyaterm_transport::{SerialSessionConfig, SessionManager};
-use nyaterm_ui::{NyaButton, NyaButtonVariant, NyaScrollable as _, NyaSwitch};
+use nyaterm_ui::{
+    NyaButton, NyaButtonVariant, NyaScrollable as _, NyaSelect, NyaSelectOption, NyaSwitch,
+};
 use rust_i18n::t;
 
 use crate::features::NyaTermApp;
@@ -29,6 +34,8 @@ use crate::models::SessionLaunchConfig;
 
 /// How often the panel notices a remote holder appear or leave.
 const PRESENCE_POLL: Duration = Duration::from_millis(500);
+/// Most lines one log view in the panel fetches at a time.
+const SERIAL_LOG_VIEW_LIMIT: usize = 20_000;
 
 /// The machine's own name, so boardlab lists `BENCH-PC` rather than `nyaterm`.
 fn machine_name() -> Option<String> {
@@ -52,9 +59,16 @@ pub(crate) struct SerialShared {
 }
 
 impl SerialShared {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(runtime: &nyaterm_core::AppRuntime) -> Self {
+        let hub = SerialHub::default();
+        // Every port the hub reads is also appended to a day log under the
+        // app's log directory, so `/v1/ports/<port>/logs` and the serial panel
+        // can show history across sessions instead of only the memory backlog.
+        hub.set_log_root(Some(nyaterm_transport::serial_log::serial_log_root(
+            runtime.log_dir(),
+        )));
         Self {
-            hub: SerialHub::default(),
+            hub,
             host: Arc::new(BridgeHost::new()),
         }
     }
@@ -76,9 +90,111 @@ impl SerialShared {
     }
 }
 
-impl Default for SerialShared {
+struct SerialLogsResult {
+    boots: Vec<nyaterm_transport::serial_log::BootGroup>,
+    total: usize,
+    range: nyaterm_transport::serial_log::LogRange,
+}
+
+/// The saved serial log shown in the panel: the port whose log is open, the
+/// selected boot, and the lines last read on the blocking pool.
+pub(crate) struct SerialLogsState {
+    port: Option<String>,
+    /// `all`, `latest`, or `boot:<first line of that boot>`.
+    boot: String,
+    boots: Vec<nyaterm_transport::serial_log::BootGroup>,
+    total: usize,
+    lines: Arc<Vec<String>>,
+    numbers: Arc<Vec<usize>>,
+    matched: usize,
+    truncated: bool,
+    loading: bool,
+    error: Option<String>,
+    /// Incremented per read so a slow answer for an earlier selection is dropped.
+    generation: u64,
+    scroll: gpui::UniformListScrollHandle,
+}
+
+impl Default for SerialLogsState {
     fn default() -> Self {
-        Self::new()
+        Self {
+            port: None,
+            boot: "all".to_string(),
+            boots: Vec::new(),
+            total: 0,
+            lines: Arc::new(Vec::new()),
+            numbers: Arc::new(Vec::new()),
+            matched: 0,
+            truncated: false,
+            loading: false,
+            error: None,
+            generation: 0,
+            scroll: gpui::UniformListScrollHandle::new(),
+        }
+    }
+}
+
+impl SerialLogsState {
+    fn open(&mut self, port: &str) {
+        self.port = Some(port.to_string());
+        self.boot = "all".to_string();
+        self.boots.clear();
+        self.total = 0;
+        self.lines = Arc::new(Vec::new());
+        self.numbers = Arc::new(Vec::new());
+        self.matched = 0;
+        self.truncated = false;
+        self.loading = false;
+        self.error = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn close(&mut self) {
+        self.port = None;
+        self.boots.clear();
+        self.total = 0;
+        self.lines = Arc::new(Vec::new());
+        self.numbers = Arc::new(Vec::new());
+        self.matched = 0;
+        self.truncated = false;
+        self.loading = false;
+        self.error = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn begin_load(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.loading = true;
+        self.error = None;
+        self.generation
+    }
+
+    fn finish_load(&mut self, generation: u64, result: Result<SerialLogsResult, String>) {
+        if generation != self.generation {
+            return;
+        }
+        self.loading = false;
+        match result {
+            Ok(result) => {
+                self.boots = result.boots;
+                self.total = result.total;
+                self.matched = result.range.matched;
+                self.truncated = result.range.truncated;
+                self.lines = Arc::new(result.range.lines);
+                self.numbers = Arc::new(result.range.numbers.unwrap_or_default());
+                self.error = None;
+                self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                if let Some(start) = self
+                    .boot
+                    .strip_prefix("boot:")
+                    .and_then(|raw| raw.parse::<usize>().ok())
+                    && !self.boots.iter().any(|boot| boot.start_line == start)
+                {
+                    self.boot = "all".to_string();
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
     }
 }
 
@@ -103,6 +219,8 @@ pub(crate) struct SerialBridgeFeatureState {
     /// them as soon as the list arrives (the first click works even on a cold
     /// start, which is the whole point of a one-click button).
     open_all_pending: bool,
+    /// The saved log view in the panel (history and per-boot logs).
+    logs: SerialLogsState,
 }
 
 impl SerialBridgeFeatureState {
@@ -116,6 +234,7 @@ impl SerialBridgeFeatureState {
             pump: None,
             ports_refreshed_at: None,
             open_all_pending: false,
+            logs: SerialLogsState::default(),
         }
     }
 
@@ -131,7 +250,10 @@ impl SerialBridgeFeatureState {
         due
     }
 
-    fn bind_for(settings: &SerialBridgeSettings, log_dir: Option<std::path::PathBuf>) -> Result<BridgeBind, String> {
+    fn bind_for(
+        settings: &SerialBridgeSettings,
+        log_dir: Option<std::path::PathBuf>,
+    ) -> Result<BridgeBind, String> {
         let addr = settings
             .addr
             .parse()
@@ -168,7 +290,8 @@ impl SerialBridgeFeatureState {
         settings: &SerialBridgeSettings,
         log_dir: Option<std::path::PathBuf>,
     ) {
-        if self.running.as_ref() == Some(settings) && (self.shared.host.is_running() || !settings.enabled)
+        if self.running.as_ref() == Some(settings)
+            && (self.shared.host.is_running() || !settings.enabled)
         {
             return;
         }
@@ -239,7 +362,8 @@ impl SerialBridgeFeatureState {
 
     /// Where the bridge is listening, when it is.
     pub(crate) fn endpoint(&self) -> Option<String> {
-        self.shared.host
+        self.shared
+            .host
             .endpoint()
             .map(|endpoint| format!("http://{}", endpoint.addr))
     }
@@ -484,6 +608,313 @@ impl NyaTermApp {
         self.open_all_serial_ports(cx);
     }
 
+    /// Open (or close) the saved log view of one port in the serial panel.
+    pub(in crate::features) fn toggle_serial_logs(&mut self, port: &str, cx: &mut Context<Self>) {
+        if self.serial_bridge.logs.port.as_deref() == Some(port) {
+            self.serial_bridge.logs.close();
+            cx.notify();
+            return;
+        }
+        self.serial_bridge.logs.open(port);
+        self.load_serial_logs(cx);
+        cx.notify();
+    }
+
+    pub(in crate::features) fn close_serial_logs(&mut self, cx: &mut Context<Self>) {
+        self.serial_bridge.logs.close();
+        cx.notify();
+    }
+
+    /// A boot chosen in the log view's select: remember it and read that slice.
+    pub(in crate::features) fn apply_serial_logs_boot_select(
+        &mut self,
+        value: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.serial_bridge.logs.port.is_none() {
+            return;
+        }
+        let value = match value {
+            "all" | "latest" => value.to_string(),
+            value if value.starts_with("boot:") => value.to_string(),
+            _ => "all".to_string(),
+        };
+        if self.serial_bridge.logs.boot == value {
+            return;
+        }
+        self.serial_bridge.logs.boot = value;
+        self.load_serial_logs(cx);
+        cx.notify();
+    }
+
+    /// Read the selected port's saved day logs (boot list and the chosen slice)
+    /// on the blocking pool; reading files never runs on a render path.
+    pub(in crate::features) fn load_serial_logs(&mut self, cx: &mut Context<Self>) {
+        let Some(port) = self.serial_bridge.logs.port.clone() else {
+            return;
+        };
+        let root = nyaterm_transport::serial_log::serial_log_root(self.runtime.log_dir());
+        let selection = self.serial_bridge.logs.boot.clone();
+        let generation = self.serial_bridge.logs.begin_load();
+        let scheduler = self.blocking_jobs.clone();
+        cx.spawn(async move |this, cx| {
+            let task = scheduler.submit_task(
+                "serial-logs-read",
+                move |_| -> Result<SerialLogsResult, String> {
+                    use nyaterm_transport::serial_log::{LogQuery, boot_groups, query_logs};
+                    let (boots, total) =
+                        boot_groups(&root, &port).map_err(|error| error.to_string())?;
+                    let query = match selection.as_str() {
+                        "latest" => {
+                            if let Some(last) = boots.last() {
+                                LogQuery {
+                                    from_line: Some(last.start_line),
+                                    limit: Some(SERIAL_LOG_VIEW_LIMIT),
+                                    first: true,
+                                    ..Default::default()
+                                }
+                            } else {
+                                LogQuery {
+                                    limit: Some(SERIAL_LOG_VIEW_LIMIT),
+                                    ..Default::default()
+                                }
+                            }
+                        }
+                        value if value.starts_with("boot:") => {
+                            let start = value
+                                .strip_prefix("boot:")
+                                .and_then(|raw| raw.parse::<usize>().ok())
+                                .unwrap_or(0);
+                            match boots.iter().find(|boot| boot.start_line == start) {
+                                Some(boot) => LogQuery {
+                                    from_line: Some(start),
+                                    end_line: Some(boot.end_line),
+                                    limit: Some(SERIAL_LOG_VIEW_LIMIT),
+                                    first: true,
+                                    ..Default::default()
+                                },
+                                // The selected boot's day files were purged or
+                                // rewritten: show the whole log rather than an
+                                // empty slice.
+                                None => LogQuery {
+                                    limit: Some(SERIAL_LOG_VIEW_LIMIT),
+                                    ..Default::default()
+                                },
+                            }
+                        }
+                        _ => LogQuery {
+                            limit: Some(SERIAL_LOG_VIEW_LIMIT),
+                            ..Default::default()
+                        },
+                    };
+                    let range =
+                        query_logs(&root, &port, &query).map_err(|error| error.to_string())?;
+                    Ok(SerialLogsResult {
+                        boots,
+                        total,
+                        range,
+                    })
+                },
+            );
+            let result = crate::features::runtime_jobs::await_blocking_job(task)
+                .await
+                .and_then(|result| result);
+            let _ = this.update(cx, |this, cx| {
+                this.serial_bridge.logs.finish_load(generation, result);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The saved log view: boot picker, refresh, and the port's log lines.
+    fn serial_logs_view(&mut self, port: &str, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.theme_palette();
+        let metrics = self.effective_ui_metrics();
+        let boots = self.serial_bridge.logs.boots.clone();
+        let selected = self.serial_bridge.logs.boot.clone();
+        let mut options = vec![NyaSelectOption::new(
+            "all",
+            t!("serialPanel.bootAll").to_string(),
+        )];
+        if !boots.is_empty() {
+            options.push(NyaSelectOption::new(
+                "latest",
+                t!("serialPanel.bootLatest").to_string(),
+            ));
+            for (index, boot) in boots.iter().enumerate().rev() {
+                let stamp = boot
+                    .marks
+                    .first()
+                    .and_then(|mark| nyaterm_transport::serial_log::line_timestamp(&mark.text))
+                    .map(str::to_string);
+                let label = match stamp {
+                    Some(stamp) => {
+                        format!("{} · {}", t!("serialPanel.bootN", count = index + 1), stamp)
+                    }
+                    None => t!("serialPanel.bootN", count = index + 1).to_string(),
+                };
+                options.push(NyaSelectOption::new(
+                    format!("boot:{}", boot.start_line),
+                    label,
+                ));
+            }
+        }
+        let selected_value = if options
+            .iter()
+            .any(|option| option.value() == selected.as_str())
+        {
+            selected
+        } else {
+            "all".to_string()
+        };
+        let boot_select = self.select_entity(
+            "serial.logs.boot",
+            options,
+            Some(selected_value),
+            boots.is_empty(),
+            cx,
+        );
+        let display_name = self.serial_port_name(port);
+        let palette_for_rows = palette;
+        let lines = Arc::clone(&self.serial_bridge.logs.lines);
+        let numbers = Arc::clone(&self.serial_bridge.logs.numbers);
+        let line_count = lines.len();
+        let list = uniform_list("serial-log-rows", line_count, move |range, _, _| {
+            range
+                .filter_map(|index| {
+                    lines.get(index).map(|line| {
+                        let number = numbers.get(index).copied();
+                        div()
+                            .h(px(18.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .font_family("monospace")
+                            .text_size(nyaterm_ui::typography::UI_MICRO_REMS)
+                            .text_color(rgb(palette_for_rows.text))
+                            .when_some(number, |this, number| {
+                                this.child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(rgb(palette_for_rows.text_dimmed))
+                                        .child(SharedString::from(format!("{number:>5}"))),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(line.clone())),
+                            )
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .flex_1()
+        .min_h_0()
+        .track_scroll(&self.serial_bridge.logs.scroll);
+
+        let loading = self.serial_bridge.logs.loading;
+        let error = self.serial_bridge.logs.error.clone();
+        let truncated = self.serial_bridge.logs.truncated;
+        let status = if let Some(error) = error {
+            Some((error, palette.danger))
+        } else if loading && line_count == 0 {
+            Some((
+                t!("serialPanel.logsLoading").to_string(),
+                palette.text_muted,
+            ))
+        } else if line_count == 0 {
+            Some((t!("serialPanel.logsEmpty").to_string(), palette.text_dimmed))
+        } else if truncated {
+            Some((
+                t!("serialPanel.logTruncated", count = line_count).to_string(),
+                palette.text_dimmed,
+            ))
+        } else {
+            None
+        };
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(rgb(palette.border))
+                    .child(
+                        NyaButton::new("serial-logs-back", t!("serialPanel.logsBack").to_string())
+                            .small()
+                            .compact()
+                            .variant(NyaButtonVariant::Ghost)
+                            .on_click(cx.listener(|this, _, _window, cx| {
+                                this.close_serial_logs(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_sm()
+                            .text_color(rgb(palette.text))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(display_name),
+                    )
+                    .when(!boots.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .w(px(190.))
+                                .child(NyaSelect::new(&boot_select).metrics(metrics)),
+                        )
+                    })
+                    .child(
+                        NyaButton::new("serial-logs-refresh", "")
+                            .icon("icons/fe/refresh.svg")
+                            .small()
+                            .variant(NyaButtonVariant::Ghost)
+                            .tooltip(t!("common.refresh"))
+                            .on_click(cx.listener(|this, _, _window, cx| {
+                                this.load_serial_logs(cx);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when_some(status, |this, (text, color)| {
+                this.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(rgb(color))
+                        .child(text),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .vertical_scrollbar(&self.serial_bridge.logs.scroll),
+            )
+            .into_any_element()
+    }
+
     /// A name typed for one port: the bridge publishes it and the next tab of
     /// that port opens under it.
     pub(in crate::features) fn apply_serial_alias_input(
@@ -628,9 +1059,12 @@ impl NyaTermApp {
                 .text_color(rgb(palette.warning))
                 .child(t!("serialPanel.updateAvailable", version = release.version).to_string())
                 .child(
-                    NyaButton::new("serial-fork-update", t!("serialPanel.updateApply").to_string())
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.apply_fork_update(cx))),
+                    NyaButton::new(
+                        "serial-fork-update",
+                        t!("serialPanel.updateApply").to_string(),
+                    )
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.apply_fork_update(cx))),
                 )
                 .into_any_element(),
             ForkUpdateState::Downloading(release) => div()
@@ -648,9 +1082,7 @@ impl NyaTermApp {
                 .child(t!("serialPanel.updateUpToDate").to_string())
                 .into_any_element(),
             // Quiet on purpose: an up-to-date or unreachable check is not news.
-            ForkUpdateState::UpToDate | ForkUpdateState::Unavailable => {
-                div().into_any_element()
-            }
+            ForkUpdateState::UpToDate | ForkUpdateState::Unavailable => div().into_any_element(),
         }
     }
 
@@ -681,6 +1113,7 @@ impl NyaTermApp {
         let endpoint = self.serial_bridge.endpoint();
         let bridge_error = self.serial_bridge.error();
         let in_use = self.serial_ports_in_use();
+        let logs_port = self.serial_bridge.logs.port.clone();
 
         let status = match (&endpoint, &bridge_error) {
             (Some(endpoint), _) => t!("serialPanel.bridgeOn", addr = endpoint.as_str()).to_string(),
@@ -725,12 +1158,10 @@ impl NyaTermApp {
                 cx,
             )
             .into_any_element();
-        let upnp_summary = self.serial_bridge.upnp_status().map(|status| {
-            format!(
-                "{} · {} · {}",
-                status.backend, status.state, status.detail
-            )
-        });
+        let upnp_summary = self
+            .serial_bridge
+            .upnp_status()
+            .map(|status| format!("{} · {} · {}", status.backend, status.state, status.detail));
         let token_box = self
             .text_input_box(
                 "serial.bridge.token",
@@ -793,8 +1224,10 @@ impl NyaTermApp {
                     }
                 });
             let open_port = port.clone();
+            let logs_toggle_port = port.clone();
             let can_open = !is_in_use;
             let open_label = t!("serialPanel.openPort").to_string();
+            let logs_label = t!("serialPanel.logs").to_string();
             let mut row = div()
                 .flex()
                 .flex_col()
@@ -814,6 +1247,21 @@ impl NyaTermApp {
                                 .text_xs()
                                 .text_color(rgb(state_color))
                                 .child(state_label),
+                        )
+                        .child(
+                            NyaButton::new(
+                                SharedString::from(format!("serial-logs-{port}")),
+                                logs_label.clone(),
+                            )
+                            .small()
+                            .compact()
+                            .variant(NyaButtonVariant::Ghost)
+                            .selected(logs_port.as_deref() == Some(port.as_str()))
+                            .on_click(cx.listener(
+                                move |this, _, _window, cx| {
+                                    this.toggle_serial_logs(&logs_toggle_port, cx);
+                                },
+                            )),
                         )
                         .child(
                             NyaButton::new(
@@ -987,7 +1435,12 @@ impl NyaTermApp {
                                     ),
                             )
                             .when_some(upnp_summary, |this, line| {
-                                this.child(div().text_xs().text_color(rgb(palette.text_dimmed)).child(line))
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(palette.text_dimmed))
+                                        .child(line),
+                                )
                             }),
                     )
                     .child(self.fork_update_row(cx))
@@ -1016,18 +1469,23 @@ impl NyaTermApp {
                             ),
                     ),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .children(rows)
-                    .children(empty),
-            )
+            .when_some(logs_port, |this, port| {
+                this.child(self.serial_logs_view(&port, cx))
+            })
+            .when(self.serial_bridge.logs.port.is_none(), |this| {
+                this.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scrollbar()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .p_2()
+                        .children(rows)
+                        .children(empty),
+                )
+            })
             .into_any_element()
     }
 }
@@ -1053,7 +1511,7 @@ pub(in crate::features) fn with_serial_presence_bar(
                 .bg(rgb(palette.surface))
                 .border_b_1()
                 .border_color(rgb(palette.border))
-                .text_size(px(12.))
+                .text_size(nyaterm_ui::typography::UI_CAPTION_REMS)
                 .text_color(rgb(palette.warning))
                 .child(hint),
         )
@@ -1130,6 +1588,111 @@ mod tests {
         }
     }
 
+    fn wait_for_serial_logs(cx: &mut TestAppContext, app: &gpui::Entity<NyaTermApp>) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            let loading = cx.update_entity(app, |app, _| app.serial_bridge.logs.loading);
+            if !loading {
+                break;
+            }
+            assert!(Instant::now() < deadline, "serial log read never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn serial_logs_view_loads_saved_boots_and_switches_boot_slices() {
+        let root = TestConfigDir::new("nyaterm-serial-logs-view");
+        let mut cx = TestAppContext::single();
+        let _cleanup = crate::test_support::TestAppCleanup::new(&cx);
+        let app = app(&mut cx, root.path());
+        let boot = |stamp: &str, suffix: &str| {
+            [
+                format!("[{stamp}] sys: 0x10001200"),
+                format!("[{stamp}] U-Boot SPL 2022.10 (Nov 10 2026)"),
+                format!("[{stamp}] OpenSBI v1.3"),
+                format!("[{stamp}] U-Boot 2022.10 (Nov 10 2026)"),
+                format!("[{stamp}] Linux version 6.6.36 (builder) #1 {suffix}"),
+                format!("[{stamp}] login:"),
+            ]
+            .join("\n")
+                + "\n"
+        };
+        let dir = nyaterm_transport::serial_log::port_log_directory(
+            &nyaterm_transport::serial_log::serial_log_root(&root.path().join("logs")),
+            "COM3",
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("2026-12-20.log"),
+            boot("2026-12-20 09:00:00", "one") + &boot("2026-12-20 10:00:00", "two"),
+        )
+        .unwrap();
+
+        cx.update_entity(&app, |app, cx| {
+            app.toggle_serial_logs("COM3", cx);
+            assert_eq!(app.serial_bridge.logs.port.as_deref(), Some("COM3"));
+        });
+        wait_for_serial_logs(&mut cx, &app);
+        cx.update_entity(&app, |app, _| {
+            let logs = &app.serial_bridge.logs;
+            assert_eq!(logs.boots.len(), 2);
+            assert_eq!(logs.total, 12);
+            assert_eq!(logs.lines.len(), 12);
+            assert_eq!(logs.numbers.first().copied(), Some(0));
+            assert_eq!(logs.lines[0], "[2026-12-20 09:00:00] sys: 0x10001200");
+            assert_eq!(logs.error, None);
+        });
+
+        // Picking the newest boot shows only that boot's lines, with their real numbers.
+        cx.update_entity(&app, |app, cx| {
+            app.apply_serial_logs_boot_select("boot:6", cx);
+        });
+        wait_for_serial_logs(&mut cx, &app);
+        cx.update_entity(&app, |app, _| {
+            let logs = &app.serial_bridge.logs;
+            assert_eq!(logs.lines.len(), 6);
+            assert_eq!(*logs.numbers, vec![6, 7, 8, 9, 10, 11]);
+            assert!(logs.lines[0].contains("sys: 0x10001200"));
+        });
+
+        // The latest-boot shortcut reads the same slice even without a concrete boot value.
+        cx.update_entity(&app, |app, cx| {
+            app.apply_serial_logs_boot_select("all", cx);
+            app.apply_serial_logs_boot_select("latest", cx);
+        });
+        wait_for_serial_logs(&mut cx, &app);
+        cx.update_entity(&app, |app, _| {
+            assert_eq!(*app.serial_bridge.logs.numbers, vec![6, 7, 8, 9, 10, 11]);
+        });
+
+        // Closing the logs view goes back to the port list and drops the selected port.
+        cx.update_entity(&app, |app, cx| {
+            app.close_serial_logs(cx);
+            assert!(app.serial_bridge.logs.port.is_none());
+        });
+    }
+
+    #[test]
+    fn a_port_without_saved_logs_shows_an_empty_view_instead_of_an_error() {
+        let root = TestConfigDir::new("nyaterm-serial-logs-empty");
+        let mut cx = TestAppContext::single();
+        let _cleanup = crate::test_support::TestAppCleanup::new(&cx);
+        let app = app(&mut cx, root.path());
+        cx.update_entity(&app, |app, cx| {
+            app.toggle_serial_logs("COM9", cx);
+        });
+        wait_for_serial_logs(&mut cx, &app);
+        cx.update_entity(&app, |app, _| {
+            let logs = &app.serial_bridge.logs;
+            assert!(logs.lines.is_empty());
+            assert!(logs.boots.is_empty());
+            assert_eq!(logs.total, 0);
+            assert_eq!(logs.error, None);
+        });
+    }
+
     #[test]
     fn reconcile_starts_stops_and_reconfigures_without_rebinding() {
         let root = TestConfigDir::new("nyaterm-serial-bridge-reconcile");
@@ -1138,7 +1701,8 @@ mod tests {
         let app = app(&mut cx, root.path());
         cx.update_entity(&app, |app, cx| {
             let mut settings = bridge_settings();
-            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
+            app.serial_bridge
+                .reconcile(&settings, bridge_log_dir(root.path()));
             let endpoint = app.serial_bridge.endpoint().expect("bridge listens");
             assert!(app.serial_bridge.is_running());
 
@@ -1146,7 +1710,8 @@ mod tests {
             // is `port: 0` ("let the OS choose"): the live port is what was wanted,
             // so comparing it against 0 must not count as a move.
             settings.token = "token-b".to_string();
-            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
+            app.serial_bridge
+                .reconcile(&settings, bridge_log_dir(root.path()));
             assert_eq!(
                 app.serial_bridge.endpoint().as_deref(),
                 Some(endpoint.as_str())
@@ -1155,7 +1720,8 @@ mod tests {
             // A different explicit port rebinds: the listener moves.
             let port = free_loopback_port();
             settings.port = port;
-            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
+            app.serial_bridge
+                .reconcile(&settings, bridge_log_dir(root.path()));
             assert!(app.serial_bridge.is_running());
             assert_eq!(
                 app.serial_bridge.endpoint().as_deref(),
@@ -1168,7 +1734,8 @@ mod tests {
 
             // Disabled stops it.
             settings.enabled = false;
-            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
+            app.serial_bridge
+                .reconcile(&settings, bridge_log_dir(root.path()));
             assert!(!app.serial_bridge.is_running());
             assert_eq!(app.serial_bridge.endpoint(), None);
             let _ = cx;
@@ -1186,8 +1753,12 @@ mod tests {
         let mut settings = bridge_settings();
         settings.upnp = true;
         cx.update_entity(&app, |app, cx| {
-            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
-            let status = app.serial_bridge.upnp_status().expect("status follows the bridge");
+            app.serial_bridge
+                .reconcile(&settings, bridge_log_dir(root.path()));
+            let status = app
+                .serial_bridge
+                .upnp_status()
+                .expect("status follows the bridge");
             assert!(status.enabled, "UPnP is on in the settings: {status:?}");
             let _ = cx;
         });
@@ -1196,7 +1767,10 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             let status = cx.update_entity(&app, |app, _| app.serial_bridge.upnp_status());
-            if status.as_ref().is_some_and(|status| status.state == "not_needed") {
+            if status
+                .as_ref()
+                .is_some_and(|status| status.state == "not_needed")
+            {
                 break;
             }
             assert!(Instant::now() < deadline, "UPnP never settled: {status:?}");
@@ -1204,7 +1778,8 @@ mod tests {
         }
         settings.upnp = false;
         cx.update_entity(&app, |app, _| {
-            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
+            app.serial_bridge
+                .reconcile(&settings, bridge_log_dir(root.path()));
             let status = app.serial_bridge.upnp_status().expect("bridge restarted");
             assert!(!status.enabled, "the toggle reached the bridge: {status:?}");
             assert_eq!(status.state, "disabled", "{status:?}");
@@ -1212,7 +1787,8 @@ mod tests {
         // Turning the bridge off leaves no status from a running instance.
         settings.enabled = false;
         cx.update_entity(&app, |app, _| {
-            app.serial_bridge.reconcile(&settings, bridge_log_dir(root.path()));
+            app.serial_bridge
+                .reconcile(&settings, bridge_log_dir(root.path()));
             assert_eq!(app.serial_bridge.upnp_status(), None);
             assert_eq!(app.serial_bridge.endpoint(), None);
         });
@@ -1248,27 +1824,22 @@ mod tests {
                 app.serial_bridge.open_all_pending,
                 "a click before the list lands waits for it"
             );
-            assert_eq!(
-                app.session.pending_start_count(),
-                0,
-                "nothing starts yet"
-            );
+            assert_eq!(app.session.pending_start_count(), 0, "nothing starts yet");
         });
 
         // The list arrives (one port already held by a tab, two free ones): the
         // pending click finishes and starts exactly the two free ports.
         cx.update_entity(&app, |app, cx| {
-            app.connection_state
-                .replace_serial_ports(vec![
-                    nyaterm_transport::SerialPortInfo {
-                        port_name: "COM1".into(),
-                        ..Default::default()
-                    },
-                    nyaterm_transport::SerialPortInfo {
-                        port_name: "COM2".into(),
-                        ..Default::default()
-                    },
-                ]);
+            app.connection_state.replace_serial_ports(vec![
+                nyaterm_transport::SerialPortInfo {
+                    port_name: "COM1".into(),
+                    ..Default::default()
+                },
+                nyaterm_transport::SerialPortInfo {
+                    port_name: "COM2".into(),
+                    ..Default::default()
+                },
+            ]);
             app.finish_open_all_serial_ports(cx);
             assert!(
                 !app.serial_bridge.open_all_pending,
