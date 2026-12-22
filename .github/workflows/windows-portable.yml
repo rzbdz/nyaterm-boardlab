@@ -117,7 +117,11 @@ jobs:
             exit 1
           }
           # `<hex>  <file>` lines, the format the updater's checksum parser reads.
-          sha256sum "$portable" > SHA256SUMS
+          # Git Bash's sha256sum writes the GNU binary marker (`*<file>`) by
+          # default, which neither the updater nor the release job accept, so
+          # write the two-space separator explicitly.
+          digest="$(sha256sum "$portable" | cut -d' ' -f1)"
+          printf '%s  %s\n' "$digest" "$portable" > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -166,7 +170,7 @@ jobs:
             echo "::error::dist/SHA256SUMS is missing"
             exit 1
           }
-          grep -q "  ${name}$" dist/SHA256SUMS || {
+          grep -Eq "^[0-9a-fA-F]{64}  ${name}$" dist/SHA256SUMS || {
             echo "::error::dist/SHA256SUMS does not name $name"
             exit 1
           }
